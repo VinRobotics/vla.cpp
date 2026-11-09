@@ -75,6 +75,7 @@ enum class Arch {
     ACT,        // LeRobot ACT (ResNet + transformer encoder-decoder, no language).
     COSMOS3_POLICY,// NVIDIA Cosmos3 Policy world-action model (Nemotron MoT + Wan2.2 VAE, UniPC).
     MOLMOACT2,  // Ai2 MolmoAct2 (SigLIP + Qwen3-style LM + per-layer KV flow-matching expert).
+    COMPILED,   // Any policy compiled by ggml-compiler, run from its GGUF's program and `vla` manifest.
 };
 
 /**
@@ -279,6 +280,16 @@ std::unique_ptr<ModelArchBase> molmoact2_create(const std::string& mmproj_path,
                                                 const std::string& ckpt_path,
                                                 const std::string& config_path,
                                                 const Options& opts);
+
+/**
+ * @brief Load a GGUF written by `ggml-compiler compile`. Needs a build with
+ *        VLA_COMPILED=ON; the program's `vla` manifest supplies the config.
+ * @copydetails smolvla_create
+ */
+std::unique_ptr<ModelArchBase> compiled_create(const std::string& mmproj_path,
+                                               const std::string& ckpt_path,
+                                               const std::string& config_path,
+                                               const Options& opts);
 
 /**
  * @brief Inspect a GGUF and identify the architecture tag.
