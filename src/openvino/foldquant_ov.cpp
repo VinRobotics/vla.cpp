@@ -40,6 +40,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <openvino/op/abs.hpp>
 #include <openvino/op/add.hpp>
@@ -92,6 +93,36 @@ bool vla_foldquant_ov_supports(const ggml_tensor * op) {
         return s->heads == 0 && op->src[0] && op->src[0]->type == GGML_TYPE_I8;
     }
     return false;
+}
+
+// Cache-key hook (declared again in the patched utils.h): what in a FoldQuant
+// node's spec changes the graph translate_act / translate_gemm build. The node's
+// op_params hold only a pointer to the spec, which another spec can reuse once
+// the first is freed, so naive_graph_sig hashes this instead. 0 for any other node.
+uint64_t vla_foldquant_ov_sig(const ggml_tensor * op);
+uint64_t vla_foldquant_ov_sig(const ggml_tensor * op) {
+    const void * ud = fq_userdata(op);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto fbits = [](float f) { uint32_t u; std::memcpy(&u, &f, sizeof(u)); return (uint64_t) u; };
+    const uint32_t m = fq_magic(ud);
+    if (m == vla::FQ_ACT_MAGIC) {
+        const auto * s = static_cast<const vla::FqActSpec *>(ud);
+        for (uint64_t v : { (uint64_t) m, (uint64_t) s->K, (uint64_t) s->abits, (uint64_t) s->rot_block,
+                            (uint64_t) s->fold_before, (uint64_t) s->has_gamma, (uint64_t) s->has_ascale,
+                            fbits(s->clip), fbits(s->eps), (uint64_t) s->wide4, (uint64_t) s->has_shift })
+            mix(v);
+        return h;
+    }
+    if (m == vla::FQ_GEMM_MAGIC) {
+        const auto * s = static_cast<const vla::FqGemmSpec *>(ud);
+        for (uint64_t v : { (uint64_t) m, (uint64_t) s->K, (uint64_t) s->N, (uint64_t) s->wbits,
+                            (uint64_t) s->head_dim, (uint64_t) s->heads, (uint64_t) s->vmask, (uint64_t) s->glu,
+                            (uint64_t) s->s4 })
+            mix(v);
+        return h;
+    }
+    return 0;
 }
 
 namespace ov {

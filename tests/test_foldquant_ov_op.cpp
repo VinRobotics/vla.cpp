@@ -181,6 +181,9 @@ int main() {
         { "w8a8_rot64_gamma",    8, 8, 64, true,  false, false, false },
         { "w8a8_rot32_pre",      8, 8, 32, false, true,  true,  true  },
         { "w8a8_rot64_post",     8, 8, 64, false, true,  false, false },
+        // Same shapes and tensor names as the case above, only the rotation differs:
+        // the backend's graph cache must tell the two apart by FoldQuant's spec.
+        { "w8a8_rot32_post",     8, 8, 32, false, true,  false, false },
         { "w8a8_norot",          8, 8, 1,  false, false, false, false },
         { "w4a8_rot64_gamma",    4, 8, 64, true,  false, false, true  },
         { "w4a4_rot64_pre",      4, 4, 64, false, true,  true,  true  },

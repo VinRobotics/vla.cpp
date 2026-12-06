@@ -84,7 +84,9 @@ See docs/backend/ov.md for the measured results and for what is still blocked.
      and last node name and the input names, which two graphs of the same size
      can share, and a compiled model is bound to the shapes it was built for.
      Reusing one across a shape change returns another graph's answer with no
-     error, so the key mixes in every node's op and shape. The map is bounded;
+     error, so the key mixes in every node's op, shape and op parameters
+     (FoldQuant's spec for its custom nodes) and the address of every weight,
+     which the compiled model holds as a constant. The map is bounded;
      see the comment on the flush. In front of it sits a cheaper fingerprint of
      the graph object and its tensor addresses: on a hit the cached decoder is
      already bound to these tensors, so both naive_key and update_io(), costly
@@ -821,10 +823,18 @@ struct naive_runtime_ctx {
     std::vector<std::string> output_names;
 };
 
-// vla.cpp: graph_key is {n_nodes, first name, last name, input names}, which two
-// graphs of the same size can share. A compiled model is bound to the shapes it
-// was built for, so reusing one across a shape change returns another graph's
-// answer with no error. Mix the ops and shapes in as well.
+// vla.cpp: defined in src/openvino/foldquant_ov.cpp: a hash of a FoldQuant
+// node's spec, 0 for any other node.
+uint64_t vla_foldquant_ov_sig(const ggml_tensor * op);
+
+// vla.cpp: graph_key is {n_nodes, n_leaves, first name, last name}, which two
+// graphs of the same size can share. A compiled model is bound to the shapes,
+// op parameters and weight constants it was built for, so reusing one across a
+// change in any of them returns another graph's answer with no error. Mix them
+// all in: every node's op, shape and op_params (a FoldQuant node's op_params
+// hold only a pointer to its spec, so its spec instead), and the address of
+// every source in a weights buffer, which the model holds as a constant that
+// points into that buffer.
 inline uint64_t naive_graph_sig(const ggml_cgraph * cgraph) {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
@@ -835,11 +845,21 @@ inline uint64_t naive_graph_sig(const ggml_cgraph * cgraph) {
         for (int d = 0; d < GGML_MAX_DIMS; d++) {
             mix((uint64_t) node->ne[d]);
         }
+        if (node->op == GGML_OP_CUSTOM) {
+            mix(vla_foldquant_ov_sig(node));
+        } else {
+            for (size_t p = 0; p < GGML_MAX_OP_PARAMS / sizeof(int32_t); p++) {
+                mix((uint32_t) node->op_params[p]);
+            }
+        }
         for (int s = 0; s < GGML_MAX_SRC; s++) {
             const ggml_tensor * src = node->src[s];
             mix(src ? (uint64_t) src->type + 1 : 0ull);
             for (int d = 0; src && d < GGML_MAX_DIMS; d++) {
                 mix((uint64_t) src->ne[d]);
+            }
+            if (src && src->buffer && src->buffer->usage == GGML_BACKEND_BUFFER_USAGE_WEIGHTS) {
+                mix((uint64_t) (uintptr_t) src->data);
             }
         }
     }
