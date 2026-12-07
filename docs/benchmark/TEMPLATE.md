@@ -22,7 +22,7 @@ engine only: no transport, no simulator, and no claim about task success.
 |---|---|
 | Device | <Accelerator or CPU model, memory size and type, architecture (e.g. sm_86)> |
 | Host | <Host CPU model (cores, threads), RAM>. Drop this row for a CPU-only report |
-| Power | <Power limits, governor or power profile, AC or battery. For Jetson: the nvpmodel mode> |
+| Power | <The maximum-performance setting used: power limits, governor or power profile, AC or battery. For Jetson: the nvpmodel mode and jetson_clocks> |
 | Threads | <CPU threads used, e.g. "16 (the default: all hardware threads, capped at 16)">. CPU reports only |
 | OS | <OS and version, kernel> |
 | Driver / toolkit | <Driver version / CUDA, oneAPI, OpenVINO or SDK version, compiler> |
@@ -142,6 +142,46 @@ to these rows.
      named "## Latency and memory: <backend>" and "### Fastest configuration:
      <backend>". Explain the flag screen once, under
      "### How the fastest configuration is picked". -->
+
+## Power, temperature and clocks
+
+Each model runs one more process at the defaults, sized to about 30 s of timed
+calls (3 warmups, then `ceil(30000 / mean ms)` reps, at least 20), with a
+sampler running from 5 s before it starts. The figures cover only the timed
+calls (the last `reps x mean` ms before the process exits, less their first
+10%). **J / call** is the mean power times the mean latency. **Device idle** is
+the mean over 30 s with nothing running, after 60 s at rest.
+
+<!-- Run the device at its maximum-performance setting and say which in the
+     Power row above (power limit at its maximum, performance governor,
+     jetson_clocks, Best performance mode on Windows, ...). Then one paragraph
+     saying what the power figure covers and where each column comes from.
+     Pick what the device exposes without extra hardware:
+     - NVIDIA discrete: `nvidia-smi --query-gpu=power.draw,temperature.gpu,
+       clocks.sm,clocks.mem,utilization.gpu,clocks_throttle_reasons.active`
+       every 0.1 s. Board power only. Name the throttle reason
+       ("power cap" = clocks_throttle_reasons 0x4).
+     - AMD: amdgpu hwmon `power1_average`, `temp2_input` (junction),
+       `temp3_input` (memory), `freq1_input`/`freq2_input` (SCLK/MCLK).
+     - Jetson: `tegrastats` rails (`VDD_IN` on the Orin Nano/NX; the AGX
+       devkit has no VDD_IN, so sum VDD_GPU_SOC, VDD_CPU_CV and VIN_SYS_5V0),
+       `tj` temperature, GPU clock from devfreq.
+     - Apple silicon: `sudo powermetrics --samplers cpu_power,gpu_power,
+       ane_power,thermal -i 100` (CPU+GPU+ANE, no DRAM; thermal pressure
+       level instead of a temperature).
+     - Intel: RAPL package/GFX watts and clocks through `turbostat` (root),
+       plus sysfs temperatures and GPU/NPU clocks.
+     - Qualcomm boards: an INA monitor under hwmon if the board has one;
+       Windows: the `Energy Meter` performance counters.
+     Write "-" where a column cannot be read, and say why. -->
+
+**<Power column>** is <what it measures, which sensor, sampling period>.
+
+**Device idle:** <W>.
+
+| Model | mean ms | Power W | p95 W | J / call | Max <sensor> °C | <clock> MHz | <clock> MHz | <util> % | Throttle |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| <Model> | <mean> | <W> | <W> | <J> | <°C> | <MHz> | <MHz> | <%> | <reason or -> |
 
 ## Not run
 

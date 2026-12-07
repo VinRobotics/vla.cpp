@@ -9,29 +9,29 @@ engine only: no transport, no simulator, and no claim about task success.
 |---|---|
 | Device | NVIDIA Jetson AGX Orin Developer Kit, 2048-core Ampere GPU (sm_87), 64 GB LPDDR5 unified |
 | Host CPU | 12-core Arm Cortex-A78AE |
-| Power mode | `MAXN` (nvpmodel 0); `jetson_clocks` state not changed |
+| Power mode | `MAXN` (nvpmodel 0) with `jetson_clocks` on (GPU locked at 1300 MHz, EMC at 3199 MHz, CPU at 2202 MHz), CPU governor `performance` |
 | OS | JetPack 6.2 (L4T R36.4.3), Ubuntu 22.04.5 |
 | Toolkit | CUDA 12.6, GCC 11.4 |
-| Commit | `e6653e8` (branch `perf/cuda-exact-kernels`, on `1012c05`) |
-| llama.cpp | `b11223` |
-| Date | 2026-10-22 17:20 to 17:57, `1012c05` 2026-10-23 03:08 to 03:21 (UTC+07) |
-| Build | `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87 -DCMAKE_BUILD_TYPE=Release` (`GGML_NATIVE=ON`, `VLA_SPM=OFF`) |
+| Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
+| llama.cpp | `v1.0.0` |
+| Date | 2026-12-05 23:43 to 2026-12-06 01:50 (UTC+07) |
+| Build | `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87 -DCMAKE_BUILD_TYPE=Release` (`GGML_NATIVE=ON`) |
 | Runtime flags | defaults; the fastest flags per model are under [Fastest configuration](#fastest-configuration) |
-| Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported. |
+| Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
 
 The defaults run the bit-exact CUDA path
 ([backend/cuda.md](../backend/cuda.md#the-bit-exact-fast-path)): the actions are the same
 bits as the plain ggml graph, so success rates measured at the defaults carry
-over. The [comparison below](#against-1012c05) re-measures `1012c05`, the
-commit before it, with the same protocol.
+over. The [comparison below](#against-1012c05), from the previous round,
+re-measured `1012c05`, the commit before that path, with the same protocol.
 
 Memory is unified, and `nvidia-smi` reports no per-process usage on Jetson.
-In this round `getrusage` did not count the CUDA buffers on this board (the
-[Orin NX](jetson-orin-nx.md) report saw the same). **CUDA MiB** is instead the
-peak of the device memory the process holds through `cudaMalloc` and
-`cuMemCreate` (ggml's VMM pool), counted by an `LD_PRELOAD` shim over one run:
-weights, compute buffers, and the fast path's own buffers (cuBLAS workspace,
-per-shape attention and BF16 staging buffers). Host memory is not included.
+The CUDA buffers are mapped into the process, so **Peak RSS** (`getrusage`)
+counts them together with host memory, and it is the process's whole
+footprint. (In the previous round, before the board was reinstalled,
+`getrusage` did not count them, and the report used an `LD_PRELOAD` count of
+`cudaMalloc` and `cuMemCreate` instead; those figures are in the comparison
+below.)
 
 ## Model configuration
 
@@ -54,6 +54,7 @@ the `libero_object` variant. Settings not listed are the defaults.
 | OpenVLA-OFT | `openvla-oft-libero-gguf` | 1 | 224 | 16 | 8 | 7 | L1 regression head | 1 |
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
+| ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -62,6 +63,9 @@ the `libero_object` variant. Settings not listed are the defaults.
   `VLA_GR00T_EMBODIMENT=new_embodiment` for N1.5, `libero_panda` for N1.6 and
   `libero_sim` for N1.7. **Octo** needs `VLA_OCTO_UNNORM_DATASET=libero_object`.
 - **Octo** takes a 256 px primary view and a 128 px wrist view.
+- **ACT** is an ALOHA checkpoint (sim transfer cube,
+  `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
+  bimanual state and action, run with `--images 1 --size 640 --height 480`.
 
 ## Latency
 
@@ -69,26 +73,29 @@ Rows are sorted by latency. `vision ms` is `-` for archs that do not time their
 vision stage separately. GR00T N1.7 runs its vision tower inside the main graph
 on this path, so it has no separate vision time either.
 
-| Model | Views | Input | min ms | mean ms | p50 ms | p90 ms | vision ms | CUDA MiB |
+| Model | Views | Input | min ms | mean ms | p50 ms | p90 ms | vision ms | Peak RSS MiB |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| Octo-Small | 2 | 256 + 128 | 14.3 | 20.2 | 17.9 | 28.1 | 2.9 | 554 |
-| TurboVLA | 2 | 256 | 28.0 | 29.9 | 28.4 | 35.0 | - | 863 |
-| VLA-JEPA | 1 | 256 | 60.6 | 61.4 | 61.3 | 61.7 | 19.4 | 3890 |
-| BitVLA | 1 | 224 | 76.8 | 80.0 | 77.3 | 87.3 | 15.9 | 1037 |
-| VLA-Adapter | 1 | 224 | 79.1 | 79.7 | 79.7 | 80.0 | 39.5 | 2792 |
-| GR00T N1.7 | 1 | 256 | 93.0 | 94.0 | 94.1 | 94.2 | - | 4953 |
-| GR00T N1.5 | 1 | 224 | 96.7 | 98.0 | 97.9 | 98.7 | 21.2 | 3578 |
-| GR00T N1.6 | 1 | 224 | 101.2 | 102.1 | 102.2 | 102.3 | 21.4 | 4570 |
-| SmolVLA | 2 | 512 | 164.3 | 165.2 | 165.0 | 166.5 | 72.6 | 1896 |
-| π0.5 | 2 | 224 | 266.6 | 267.1 | 267.2 | 267.4 | 42.2 | 5630 |
-| π0 | 2 | 224 | 269.0 | 269.4 | 269.5 | 269.8 | 41.6 | 5521 |
-| OpenVLA-OFT | 1 | 224 | 297.4 | 297.7 | 297.7 | 298.0 | 40.9 | 14648 |
-| Evo-1 | 1 | 448 | 298.5 | 299.0 | 298.8 | 299.7 | 124.0 | 1566 |
+| Octo-Small | 2 | 256 + 128 | 11.5 | 11.5 | 11.5 | 11.5 | 1.6 | 1036 |
+| ACT | 1 | 640 x 480 | 12.1 | 12.2 | 12.2 | 12.2 | - | 383 |
+| TurboVLA | 2 | 256 | 25.8 | 25.8 | 25.8 | 25.9 | - | 1315 |
+| VLA-JEPA | 1 | 256 | 55.8 | 55.8 | 55.8 | 55.9 | 17.2 | 4432 |
+| BitVLA | 1 | 224 | 72.2 | 72.3 | 72.3 | 72.4 | 14.3 | 2232 |
+| VLA-Adapter | 1 | 224 | 77.3 | 77.3 | 77.3 | 77.4 | 38.3 | 3764 |
+| GR00T N1.7 | 1 | 256 | 91.9 | 92.0 | 92.0 | 92.0 | - | 5482 |
+| GR00T N1.5 | 1 | 224 | 93.7 | 93.7 | 93.7 | 93.8 | 20.3 | 4172 |
+| GR00T N1.6 | 1 | 224 | 99.0 | 99.0 | 99.0 | 99.1 | 20.4 | 5138 |
+| SmolVLA | 2 | 512 | 157.2 | 157.6 | 157.4 | 158.5 | 68.3 | 2623 |
+| π0.5 | 2 | 224 | 261.8 | 261.9 | 261.8 | 262.0 | 40.3 | 6125 |
+| π0 | 2 | 224 | 263.2 | 263.4 | 263.3 | 263.5 | 40.1 | 6001 |
+| Evo-1 | 1 | 448 | 289.9 | 290.0 | 290.0 | 290.1 | 119.3 | 2089 |
+| OpenVLA-OFT | 1 | 224 | 294.9 | 295.0 | 295.0 | 295.0 | 39.8 | 15454 |
 
 ### Against `1012c05`
 
-The same protocol on `1012c05` (upstream `main` before this path), same board
-and build flags: mean latency at the defaults, and the CUDA memory as above.
+From the previous round (2026-10-22/23, `e6653e8`, llama.cpp `b11223`; not
+re-measured here). The same protocol on `1012c05` (upstream `main` before the
+bit-exact path), same board and build flags: mean latency at the defaults, and
+the CUDA memory counted through `cudaMalloc` and `cuMemCreate`.
 The fast path adds 0 to 207 MiB; the most relative to the model is Evo-1's
 167 MiB (+12%).
 
@@ -133,43 +140,45 @@ Flash attention, bf16 activations and lower-precision weights can move the
 action chunk. Success rates measured at the defaults therefore do not carry over
 to these rows.
 
-| Model | Fastest flags | min ms | mean ms | p50 ms | p90 ms | vision ms | vs defaults |
-|---|---|--:|--:|--:|--:|--:|--:|
-| Octo-Small | `--flash-attn` | 13.3 | 17.8 | 16.0 | 23.2 | 2.5 | -12% |
-| TurboVLA | *(defaults)* | 28.0 | 29.9 | 28.4 | 35.0 | - | - |
-| VLA-JEPA | *(defaults)* | 60.6 | 61.4 | 61.3 | 61.7 | 19.4 | - |
-| BitVLA | *(defaults)* | 76.8 | 80.0 | 77.3 | 87.3 | 15.9 | - |
-| VLA-Adapter | *(defaults)* | 79.1 | 79.7 | 79.7 | 80.0 | 39.5 | - |
-| GR00T N1.7 | *(defaults)* | 93.0 | 94.0 | 94.1 | 94.2 | - | - |
-| GR00T N1.5 | *(defaults)* | 96.7 | 98.0 | 97.9 | 98.7 | 21.2 | - |
-| GR00T N1.6 | *(defaults)* | 101.2 | 102.1 | 102.2 | 102.3 | 21.4 | - |
-| SmolVLA | `--flash-attn --mm-prec default` | 140.5 | 141.6 | 141.1 | 143.4 | 72.4 | -14% |
-| π0.5 | *(defaults)* | 266.6 | 267.1 | 267.2 | 267.4 | 42.2 | - |
-| π0 | *(defaults)* | 269.0 | 269.4 | 269.5 | 269.8 | 41.6 | - |
-| OpenVLA-OFT | *(defaults)* | 297.4 | 297.7 | 297.7 | 298.0 | 40.9 | - |
-| Evo-1 | `--flash-attn --mm-prec default` | 282.9 | 283.3 | 283.1 | 284.1 | 107.6 | -5% |
+| Model | Fastest flags | min ms | mean ms | p50 ms | p90 ms | vision ms | Peak RSS MiB | vs defaults |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| ACT | `--weight-dtype bf16 --flash-attn` | 10.6 | 10.6 | 10.6 | 10.7 | - | 473 | -13% |
+| Octo-Small | *(defaults)* | 11.5 | 11.5 | 11.5 | 11.5 | 1.6 | 1036 | - |
+| TurboVLA | `--weight-dtype bf16` | 20.5 | 20.5 | 20.5 | 20.5 | - | 1056 | -21% |
+| VLA-JEPA | *(defaults)* | 55.8 | 55.8 | 55.8 | 55.9 | 17.2 | 4432 | - |
+| BitVLA | *(defaults)* | 72.2 | 72.3 | 72.3 | 72.4 | 14.3 | 2232 | - |
+| VLA-Adapter | *(defaults)* | 77.3 | 77.3 | 77.3 | 77.4 | 38.3 | 3764 | - |
+| GR00T N1.5 | `--flash-attn` | 89.7 | 89.8 | 89.8 | 90.1 | 19.3 | 4157 | -4% |
+| GR00T N1.7 | *(defaults)* | 91.9 | 92.0 | 92.0 | 92.0 | - | 5482 | - |
+| GR00T N1.6 | *(defaults)* | 99.0 | 99.0 | 99.0 | 99.1 | 20.4 | 5138 | - |
+| SmolVLA | `--mm-prec default` | 133.7 | 133.8 | 133.8 | 133.9 | 68.0 | 1841 | -15% |
+| π0.5 | *(defaults)* | 261.8 | 261.9 | 261.8 | 262.0 | 40.3 | 6125 | - |
+| π0 | *(defaults)* | 263.2 | 263.4 | 263.3 | 263.5 | 40.1 | 6001 | - |
+| Evo-1 | `--flash-attn --mm-prec default` | 278.3 | 278.4 | 278.3 | 278.4 | 108.3 | 2124 | -4% |
+| OpenVLA-OFT | *(defaults)* | 294.9 | 295.0 | 295.0 | 295.0 | 39.8 | 15454 | - |
 
 The flags that change numerics leave the bit-exact path, so on most models they
-are now slower than the defaults. Octo-Small's `--flash-attn` lead is within its
-run-to-run noise (see above).
+are level with or slower than the defaults. The exceptions are TurboVLA with BF16
+weights (-21%), SmolVLA with `--mm-prec default` (-15%) and ACT (-13%).
 
 <details><summary>Screen means (ms) per flag set</summary>
 
 | Model | defaults | `--flash-attn` | `--mm-prec default` | `--flash-attn --mm-prec default` | `--weight-dtype bf16` | `--weight-dtype bf16 --flash-attn` | `--weight-dtype f16` | `--weight-dtype f16 --flash-attn` | `--act-dtype bf16 --flash-attn` |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Octo-Small | 23.1 | 20.9 | 25.5 | 26.1 | 25.3 | 25.8 | 25.7 | 26.6 |  |
-| TurboVLA | 32.9 | 33.9 | 34.4 | 35.9 | 42.3 | 32.8 | 33.8 | 35.2 |  |
-| VLA-JEPA | 61.2 | 61.6 | 62.5 | 60.3 | 62.4 | 60.4 | 87.1 | 86.7 |  |
-| BitVLA | 86.2 | 88.6 | 86.4 | 88.6 | 87.6 | 87.8 | 139.7 | 88.2 |  |
-| VLA-Adapter | 80.9 | 80.8 | 80.3 | 80.1 | 80.1 | 80.1 | 119.9 | 118.5 |  |
-| GR00T N1.7 | 93.7 | 92.9 | 93.9 | 92.1 | 94.0 | 92.7 | 102.8 | 101.8 |  |
-| GR00T N1.5 | 98.9 | 97.1 | 98.2 | 99.3 | 97.8 | 99.4 | 107.5 | 112.2 |  |
-| GR00T N1.6 | 102.2 | 105.6 | 102.5 | 105.3 | 102.4 | 105.2 | 112.8 | 116.6 |  |
-| SmolVLA | 164.2 | 164.9 | 142.5 | 142.3 | 193.8 | 192.9 | 203.1 | 195.2 |  |
-| π0.5 | 268.7 | 269.0 | 268.0 | 269.6 | 269.0 | 268.0 | 340.4 | 340.8 |  |
-| π0 | 269.6 | 315.6 | 270.0 | 316.2 | 271.1 | 315.4 | 338.7 | 330.3 | 301.8 |
-| OpenVLA-OFT | 298.5 | 300.7 | 306.0 | 299.1 | 299.0 | 299.4 | 348.7 | 346.5 |  |
-| Evo-1 | 300.9 | 286.3 | 299.4 | 285.1 | 301.2 | 285.7 | 322.1 | 299.7 | 311.0 |
+| Octo-Small | 11.6 | 11.5 | 11.6 | 11.6 | 11.6 | 11.6 | 11.5 | 11.6 |  |
+| ACT | 12.1 | 11.2 | 12.2 | 11.2 | 11.6 | 10.7 | 11.7 | 10.8 |  |
+| TurboVLA | 26.2 | 27.4 | 25.9 | 27.4 | 20.5 | 22.1 | 21.5 | 23.0 |  |
+| VLA-JEPA | 56.0 | 54.9 | 56.0 | 55.1 | 56.0 | 55.0 | 64.1 | 62.6 |  |
+| BitVLA | 72.9 | 72.3 | 72.5 | 72.3 | 72.2 | 72.3 | 72.2 | 72.3 |  |
+| VLA-Adapter | 77.7 | 77.6 | 79.0 | 77.7 | 77.7 | 77.7 | 114.2 | 114.2 |  |
+| GR00T N1.7 | 92.1 | 91.2 | 92.2 | 91.3 | 92.2 | 91.8 | 100.9 | 99.8 |  |
+| GR00T N1.5 | 94.0 | 89.8 | 93.8 | 90.2 | 93.9 | 90.2 | 104.9 | 100.8 |  |
+| GR00T N1.6 | 99.2 | 98.9 | 99.1 | 98.8 | 99.4 | 98.4 | 110.9 | 109.9 |  |
+| SmolVLA | 158.6 | 160.0 | 135.3 | 136.8 | 187.8 | 189.5 | 196.4 | 191.7 |  |
+| π0.5 | 262.5 | 262.4 | 262.8 | 262.6 | 262.3 | 263.1 | 332.6 | 332.9 |  |
+| π0 | 263.3 | 301.3 | 263.5 | 300.5 | 263.6 | 301.5 | 330.7 | 317.9 | 293.7 |
+| Evo-1 | 291.0 | 281.4 | 291.6 | 279.6 | 290.5 | 280.0 | 315.0 | 296.5 | 308.6 |
+| OpenVLA-OFT | 298.9 | 298.8 | 295.0 | 297.0 | 297.2 | 297.7 | 346.1 | 345.4 |  |
 
 </details>
 
@@ -200,6 +209,31 @@ builds alternating inside each round. GR00T N1.6's quantized files take
 | GR00T N1.6 | w4a4-res8 | 1 | 252 | 108.1 | 72.8 | -33% |
 | π0.5 | w4a4 | 2 | 224 | 216.0 | 142.9 | -34% |
 | π0.5 | w4a4-res8 | 2 | 224 | 234.7 | 152.0 | -35% |
+
+## Power, temperature and clocks
+
+Each model runs one more process at the defaults, sized to about 30 s of timed calls (3 warmups, then `ceil(30000 / mean ms)` reps, at least 20), with a sampler running from 5 s before it starts. The figures cover only the timed calls (the last `reps x mean` ms before the process exits, less their first 10%). **J / call** is the mean power times the mean latency. **Device idle** is the mean over 30 s with nothing running, after 60 s at rest.
+
+The developer kit has no `VDD_IN` rail, so **Module W** is the sum of the three rails `tegrastats` reports (every 0.1 s; the INA3221 averages over about 1 s): **GPU+SoC W** (`VDD_GPU_SOC`), **CPU+CV W** (`VDD_CPU_CV`) and the 5 V system rail (`VIN_SYS_5V0`, memory and I/O). It leaves out the carrier board's own converters. **Max Tj** is the hottest junction temperature `tegrastats` reports, and **GPU MHz** the median GPU clock from devfreq.
+
+**Device idle:** 9.8 W.
+
+| Model | mean ms | Module W | p95 W | J / call | GPU+SoC W | CPU+CV W | Max Tj °C | GPU MHz | GPU util % |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| Octo-Small | 11.5 | 35.0 | 35.2 | 0.40 | 25.4 | 1.6 | 53 | 1300 | 91 |
+| ACT | 12.1 | 37.3 | 37.4 | 0.45 | 27.7 | 1.6 | 55 | 1300 | 93 |
+| TurboVLA | 25.9 | 47.8 | 48.1 | 1.24 | 36.2 | 1.5 | 59 | 1300 | 95 |
+| VLA-JEPA | 56.0 | 45.0 | 45.3 | 2.52 | 33.3 | 1.3 | 56 | 1300 | 94 |
+| BitVLA | 72.5 | 38.7 | 38.8 | 2.81 | 29.5 | 1.6 | 60 | 1300 | 96 |
+| VLA-Adapter | 77.6 | 45.8 | 47.0 | 3.55 | 34.5 | 1.8 | 60 | 1300 | 98 |
+| GR00T N1.7 | 92.3 | 43.5 | 43.8 | 4.02 | 30.9 | 1.4 | 60 | 1300 | 98 |
+| GR00T N1.5 | 93.7 | 46.3 | 46.7 | 4.34 | 34.6 | 1.3 | 59 | 1300 | 97 |
+| GR00T N1.6 | 99.0 | 42.3 | 42.5 | 4.19 | 30.3 | 1.3 | 60 | 1300 | 98 |
+| SmolVLA | 157.8 | 39.3 | 39.7 | 6.20 | 29.2 | 1.5 | 60 | 1300 | 97 |
+| π0.5 | 262.0 | 45.9 | 46.5 | 12.04 | 34.4 | 1.3 | 61 | 1300 | 99 |
+| π0 | 263.4 | 45.2 | 45.6 | 11.90 | 33.6 | 1.4 | 61 | 1300 | 99 |
+| Evo-1 | 290.0 | 45.8 | 46.7 | 13.29 | 34.1 | 1.6 | 63 | 1300 | 98 |
+| OpenVLA-OFT | 294.8 | 56.3 | 56.9 | 16.59 | 43.8 | 1.4 | 63 | 1300 | 98 |
 
 ## Reproducing
 
