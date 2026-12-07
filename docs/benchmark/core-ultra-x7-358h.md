@@ -91,8 +91,8 @@ to these rows.
 its prompt to a 16-token bucket, which the 16-token synthetic prompt already
 fills, and runs with `GGML_OPENVINO_EXEC_MODE=performance`; both are vla.cpp's
 defaults for π0.5 on OpenVINO. ACT runs on all three OpenVINO devices in this
-round. On 48 inputs its actions match the CPU f32 reference to 2.4e-7 on the
-GPU and 6.6e-4 on the NPU; the OpenVINO CPU device was not checked.
+round. On 48 inputs its actions match the ggml CPU f32 reference to within
+4.8e-7 on the OpenVINO CPU, 6.0e-7 on the GPU and 8.7e-4 on the NPU (max error).
 
 Rows are sorted by latency. `vision ms` is `-` for archs that do not time their
 vision stage separately.
