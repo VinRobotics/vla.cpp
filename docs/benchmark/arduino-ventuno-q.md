@@ -43,6 +43,8 @@ defaults. Only the models that ran are listed; the others are under
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length.
 - **Action dim** is the checkpoint's padded width. LIBERO uses the first 7 dims.
@@ -52,6 +54,11 @@ defaults. Only the models that ran are listed; the others are under
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
 - **Evo-1** needs `GGML_HEXAGON_MBUF=256,256` on this board
   (see [Notes](#notes)); every Evo-1 row below has it set.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ## Latency and memory
 
@@ -164,6 +171,15 @@ Measured at the defaults (8 threads).
   rebooted.
 - **BitVLA**: N/A. Its only published GGUF is int2-packed, which only CUDA
   builds load.
+- **MolmoAct2, Cosmos3 Policy**: do not fit. Tried on 2026-12-07 at `3f2e3ac`
+  (main after PR #88; same package), each in a fresh session right after an NPU
+  restart, with `GGML_HEXAGON_MBUF=256,256`. Their bf16 weights (10.1 and
+  6.3 GB) are past the mapping limit, and each run aborts after 4 to 6 minutes:
+
+  ```text
+  ggml-hex: HTP0 buffer mapping failed : domain_id 3 size 264298496 fd 28 error 0x00000001
+  terminate called after throwing an instance of 'std::runtime_error'
+  ```
 
 ## Notes
 

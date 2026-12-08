@@ -15,6 +15,7 @@ engine only: no transport, no simulator, and no claim about task success.
 | Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
 | llama.cpp | `v1.0.0` |
 | Date | 2026-12-06 11:00 to 12:40 (UTC+07) |
+| MolmoAct2, Cosmos3 Policy | 2026-12-07 18:52 to 18:54 (UTC+07) at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO files; same build |
 | Build | `-DGGML_SYCL=ON -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx -DCMAKE_BUILD_TYPE=Release -G Ninja`, after `source /opt/intel/oneapi/setvars.sh`; llama.cpp patched with `scripts/patch_ggml_sycl_ext_hook.py` |
 | Runtime flags | defaults; the fastest flags per model are in the second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
@@ -43,6 +44,8 @@ the `libero_object` variant. Settings not listed are the defaults.
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -54,6 +57,11 @@ the `libero_object` variant. Settings not listed are the defaults.
 - **ACT** is an ALOHA checkpoint (sim transfer cube,
   `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ## Latency and memory
 
@@ -164,6 +172,13 @@ The card seldom reaches its limit: it draws 30 to 43 W against the 75 W limit, a
   ```text
   level_zero backend failed with error: 38 (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY) exception caught at ggml/src/ggml-sycl/ggml-sycl.cpp, line:5835
   Error OP CONCAT
+  ```
+- **MolmoAct2**: not attempted. Its 10.1 GB of weights do not fit in the card's 6 GB.
+- **Cosmos3 Policy**: does not fit. Its weights alone take 6114 MiB, more than the card's 6064 MiB:
+
+  ```text
+  level_zero backend failed with error: 38 (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY)Exception caught at file:ggml/src/ggml-sycl/ggml-sycl.cpp, line:6458
+  Error OP IM2COL
   ```
 
 ## Notes

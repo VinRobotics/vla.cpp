@@ -8,7 +8,8 @@ Five ways to run on this chip, from three builds. The OpenVINO build selects its
 OpenVINO's CPU plugin. Every OpenVINO run was checked against ggml's `OpenVINO: using device` line,
 so a silent fallback to another device would have been counted as a failure. A SYCL build runs
 ggml's SYCL backend on the Arc B390, and a build with neither gives ggml's own CPU backend. All
-five sections were measured in one round, at one commit, under one power profile.
+five sections were measured in one round, at one commit, under one power profile. MolmoAct2 and
+Cosmos3 Policy were added in a second round under the same profile (see Test setup).
 
 ## Test setup
 
@@ -24,6 +25,7 @@ five sections were measured in one round, at one commit, under one power profile
 | Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
 | llama.cpp | `v1.0.0` |
 | Date | 2026-12-05 23:40 to 2026-12-06 17:55 (UTC+07) |
+| MolmoAct2, Cosmos3 Policy | 2026-12-07 13:02 to 2026-12-08 01:58 (UTC+07), rebuilt at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO files; same toolkits, drivers and power settings |
 | Build | OpenVINO: `-DGGML_OPENVINO=ON -DCMAKE_BUILD_TYPE=Release -G Ninja`, after sourcing OpenVINO's `setupvars.sh`. SYCL: `-DGGML_SYCL=ON -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx -DCMAKE_BUILD_TYPE=Release -G Ninja`, after sourcing oneAPI's `setvars.sh`. ggml CPU backend: `-DCMAKE_BUILD_TYPE=Release -G Ninja`. All three with `GGML_NATIVE=ON`. llama.cpp patched with `scripts/patch_ggml_openvino.py` for the OpenVINO build and `scripts/patch_ggml_sycl_ext_hook.py` for the SYCL build |
 | Runtime flags | defaults; the fastest flags per model are in each section's second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
@@ -52,6 +54,8 @@ the `libero_object` variant. Settings not listed are the defaults.
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -63,6 +67,11 @@ the `libero_object` variant. Settings not listed are the defaults.
 - **ACT** is an ALOHA checkpoint (sim transfer cube,
   `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ### How the fastest configuration is picked
 
@@ -111,6 +120,8 @@ vision stage separately.
 | Evo-1 | 1 | 448 | 520.5 | 549.5 | 524.9 | 582.9 | 250.7 | 4978 | 3230 |
 | π0 | 2 | 224 | 570.7 | 586.5 | 581.5 | 600.5 | 82.5 | 25055 | 17017 |
 | OpenVLA-OFT | 1 | 224 | 1188.8 | 1207.4 | 1209.1 | 1215.7 | 85.7 | 42611 | 15264 |
+| MolmoAct2 | 2 | 256 | 1213.2 | 1216.1 | 1216.1 | 1218.1 | 2.6 | 26092 | 10317 |
+| Cosmos3 Policy | 2 | 256 | 1495.4 | 2322.6 | 1964.5 | 3792.7 | 18.0 | 11563 | 7776 |
 
 ### Fastest configuration: Arc B390 iGPU (OpenVINO GPU plugin)
 
@@ -127,7 +138,9 @@ vision stage separately.
 | π0.5 | *(defaults)* | 179.9 | 180.1 | 180.1 | 180.3 | 33.5 | 15964 | 11458 | - |
 | Evo-1 | `--flash-attn` | 432.9 | 442.6 | 435.5 | 474.4 | 142.1 | 4867 | 3121 | -19% |
 | π0 | *(defaults)* | 570.7 | 586.5 | 581.5 | 600.5 | 82.5 | 25055 | 17017 | - |
+| MolmoAct2 | `--weight-dtype bf16 --flash-attn` | 1078.2 | 1081.5 | 1081.0 | 1082.9 | 2.6 | 26092 | 10387 | -11% |
 | OpenVLA-OFT | `--flash-attn` | 1099.5 | 1107.4 | 1107.5 | 1114.0 | 85.9 | 42611 | 15260 | -8% |
+| Cosmos3 Policy | `--weight-dtype f16` | 1498.7 | 1954.7 | 1780.6 | 2965.7 | 18.1 | 10016 | 7777 | -16% |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -145,6 +158,8 @@ vision stage separately.
 | Evo-1 | 558.1 | 466.1 | 558.0 | 467.4 | 558.4 | 490.6 | 582.9 | 489.7 |
 | π0 | 589.1 | 614.6 | 579.6 | 667.8 | 585.0 | 597.4 | 580.4 | 599.5 |
 | OpenVLA-OFT | 1475.2 | 1154.5 | 1629.7 | 1239.7 | 1292.3 | 1175.2 | 1236.2 | 1485.2 |
+| MolmoAct2 | 1212.6 | 1080.9 | 1212.8 | 1079.8 | 1213.2 | 1078.7 | 1212.8 | 1079.4 |
+| Cosmos3 Policy | 2675.6 | 1839.6 | 1946.3 | 2352.1 | 2040.8 | 3830.0 | 1789.0 | 2684.1 |
 
 </details>
 
@@ -182,6 +197,8 @@ vision stage separately.
 | π0 | 2 | 224 | 265.9 | 266.2 | 266.1 | 266.5 | 56.5 | 5549 | 489 |
 | π0.5 | 2 | 224 | 271.1 | 271.4 | 271.4 | 271.7 | 55.9 | 5748 | 553 |
 | OpenVLA-OFT | 1 | 224 | 433.1 | 434.5 | 434.2 | 436.2 | 79.2 | 14616 | 1049 |
+| MolmoAct2 | 2 | 256 | 877.0 | 878.0 | 877.7 | 879.4 | 2.7 | 8873 | 440 |
+| Cosmos3 Policy | 2 | 256 | 2657.0 | 2660.0 | 2660.3 | 2662.9 | 40.5 | 6531 | 1792 |
 
 ### Fastest configuration: Arc B390 iGPU (SYCL)
 
@@ -200,6 +217,8 @@ vision stage separately.
 | GR00T N1.7 | `--flash-attn --mm-prec default` | 165.9 | 166.3 | 166.2 | 166.6 | 31.6 | 5098 | 424 | -5% |
 | π0 | `--act-dtype bf16 --flash-attn` | 239.6 | 240.3 | 240.4 | 240.9 | 45.6 | 5451 | 489 | -10% |
 | OpenVLA-OFT | *(defaults)* | 433.1 | 434.5 | 434.2 | 436.2 | 79.2 | 14616 | 1049 | - |
+| MolmoAct2 | `--flash-attn` | 673.3 | 674.0 | 673.9 | 674.9 | 2.6 | 8922 | 445 | -23% |
+| Cosmos3 Policy | `--weight-dtype bf16 --flash-attn` | 1999.0 | 2000.6 | 2000.6 | 2001.5 | 40.6 | 6532 | 1792 | -25% |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -218,6 +237,8 @@ vision stage separately.
 | π0 | 266.5 | 266.7 | 266.4 | 266.9 | 266.3 | 266.7 | 813.9 | 813.6 | 241.1 |
 | π0.5 | 272.2 | 272.1 | 271.6 | 272.0 | 272.0 | 271.5 | 865.7 | 865.4 | 163.8 |
 | OpenVLA-OFT | 434.1 | 435.7 | 435.6 | 435.0 | 435.0 | 435.1 | 1550.9 | 1548.3 |  |
+| MolmoAct2 | 878.0 | 673.7 | 878.8 | 674.2 | 878.9 | 674.1 | 1614.9 | 1414.7 |  |
+| Cosmos3 Policy | 2658.7 | 2002.2 | 2658.5 | 2005.2 | 2659.1 | 2000.4 | 9907.3 | 9250.4 |  |
 
 </details>
 
@@ -240,6 +261,7 @@ vision stage separately.
 | OpenVLA-OFT | 1 | 224 | 408.6 | 409.3 | 409.5 | 409.9 | 51.0 | 14975 | 35241 |
 | π0.5 | 2 | 224 | 409.6 | 411.6 | 411.4 | 413.7 | 56.4 | 5785 | 14873 |
 | π0 | 2 | 224 | 413.3 | 415.0 | 414.5 | 415.6 | 57.0 | 5594 | 14242 |
+| Cosmos3 Policy | 2 | 256 | 3470.3 | 3472.5 | 3472.1 | 3474.9 | 16.5 | 6264 | 14782 |
 
 ### Fastest configuration: AI Boost NPU (OpenVINO NPU plugin)
 
@@ -257,6 +279,7 @@ vision stage separately.
 | OpenVLA-OFT | *(defaults)* | 408.6 | 409.3 | 409.5 | 409.9 | 51.0 | 14975 | 35241 | - |
 | π0.5 | *(defaults)* | 409.6 | 411.6 | 411.4 | 413.7 | 56.4 | 5785 | 14873 | - |
 | π0 | *(defaults)* | 413.3 | 415.0 | 414.5 | 415.6 | 57.0 | 5594 | 14242 | - |
+| Cosmos3 Policy | *(defaults)* | 3470.3 | 3472.5 | 3472.1 | 3474.9 | 16.5 | 6264 | 14782 | - |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -274,6 +297,7 @@ vision stage separately.
 | OpenVLA-OFT | 409.5 | 410.6 | 407.3 | 406.5 | 407.5 | 407.1 | 407.6 | 408.2 |
 | π0.5 | 413.6 | 412.2 | 413.9 | 415.1 | 413.0 | 412.4 | 421.1 | 412.1 |
 | π0 | 416.9 | 419.6 | 416.2 | 420.4 | 418.0 | 419.6 | 419.2 | 419.9 |
+| Cosmos3 Policy | 3475.3 | 3493.4 | 3486.4 | 3469.1 | 3478.2 | 3476.3 | 3478.0 | 3483.1 |
 
 </details>
 
@@ -295,7 +319,9 @@ vision stage separately.
 | Evo-1 | 1 | 448 | 4185.6 | 4320.4 | 4320.1 | 4384.1 | 1904.8 | 4762 |
 | π0 | 2 | 224 | 7008.7 | 7157.3 | 7173.8 | 7225.9 | 1185.9 | 15826 |
 | π0.5 | 2 | 224 | 7043.5 | 7158.2 | 7154.5 | 7203.0 | 1187.0 | 16604 |
+| MolmoAct2 | 2 | 256 | 10075.8 | 10474.0 | 10506.7 | 10749.8 | 3.0 | 28427 |
 | OpenVLA-OFT | 1 | 224 | 11157.3 | 11279.1 | 11265.1 | 11342.6 | 1105.6 | 43075 |
+| Cosmos3 Policy | 2 | 256 | 54396.9 | 55687.7 | 55980.6 | 56168.0 | 117.6 | 17697 |
 
 ### Fastest configuration: OpenVINO CPU plugin
 
@@ -312,7 +338,9 @@ vision stage separately.
 | Evo-1 | *(defaults)* | 4185.6 | 4320.4 | 4320.1 | 4384.1 | 1904.8 | 4762 | - |
 | π0 | *(defaults)* | 7008.7 | 7157.3 | 7173.8 | 7225.9 | 1185.9 | 15826 | - |
 | π0.5 | *(defaults)* | 7043.5 | 7158.2 | 7154.5 | 7203.0 | 1187.0 | 16604 | - |
+| MolmoAct2 | *(defaults)* | 10075.8 | 10474.0 | 10506.7 | 10749.8 | 3.0 | 28427 | - |
 | OpenVLA-OFT | *(defaults)* | 11157.3 | 11279.1 | 11265.1 | 11342.6 | 1105.6 | 43075 | - |
+| Cosmos3 Policy | *(defaults)* | 54396.9 | 55687.7 | 55980.6 | 56168.0 | 117.6 | 17697 | - |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -329,7 +357,9 @@ vision stage separately.
 | Evo-1 | 4373.0 | 4294.6 | 4327.1 | 4313.6 | 4318.7 | 4260.8 | 4300.1 | 4282.4 |
 | π0 | 7241.0 | 7143.8 | 7188.5 | 7151.1 | 7192.6 | 7097.6 | 7165.0 | 7107.0 |
 | π0.5 | 7135.4 | 7130.7 | 7140.0 | 7119.8 | 7106.3 | 7073.7 | 7088.0 | 7059.2 |
+| MolmoAct2 | 10234.0 | 10245.7 | 10080.6 | 10201.5 | 10220.3 | 10264.7 | 10215.4 | 10270.2 |
 | OpenVLA-OFT | 11229.0 | 11224.0 | 11179.8 | 11137.2 | 11105.5 | 11085.2 | 11067.1 | 11025.6 |
+| Cosmos3 Policy | 56096.7 | 55941.7 | 56043.8 | 55983.3 | 56083.7 | 55942.8 | 56010.4 | 55931.8 |
 
 </details>
 
@@ -352,7 +382,9 @@ vision stage separately.
 | Evo-1 | 1 | 448 | 3301.4 | 3390.8 | 3372.8 | 3480.4 | 1661.8 | 1432 |
 | π0 | 2 | 224 | 4912.2 | 5045.5 | 5023.6 | 5173.8 | 848.6 | 5354 |
 | π0.5 | 2 | 224 | 4941.7 | 5056.7 | 5072.3 | 5112.6 | 867.0 | 5657 |
+| MolmoAct2 | 2 | 256 | 7637.5 | 7717.2 | 7704.8 | 7798.1 | 3.6 | 8700 |
 | OpenVLA-OFT | 1 | 224 | 7661.1 | 8079.7 | 8056.3 | 8328.8 | 831.1 | 14797 |
+| Cosmos3 Policy | 2 | 256 | 41351.4 | 41576.2 | 41563.7 | 41780.1 | 182.0 | 6290 |
 
 ### Fastest configuration: ggml CPU backend
 
@@ -371,6 +403,8 @@ vision stage separately.
 | π0 | `--weight-dtype f16` | 3771.1 | 3983.5 | 3988.5 | 4025.0 | 639.3 | 5345 | -21% |
 | π0.5 | `--weight-dtype f16 --flash-attn` | 3888.2 | 3912.1 | 3905.9 | 3926.3 | 641.5 | 5658 | -23% |
 | OpenVLA-OFT | `--weight-dtype f16 --flash-attn` | 5423.9 | 5811.0 | 5856.0 | 6015.0 | 618.2 | 14797 | -28% |
+| MolmoAct2 | `--weight-dtype f16 --flash-attn` | 5891.3 | 6052.6 | 6041.8 | 6199.5 | 3.8 | 8688 | -22% |
+| Cosmos3 Policy | `--weight-dtype f16` | 30954.8 | 31347.1 | 31368.9 | 31482.0 | 187.6 | 6285 | -25% |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -388,7 +422,9 @@ vision stage separately.
 | Evo-1 | 3532.8 | 3356.9 | 3460.4 | 3313.5 | 3484.8 | 3292.8 | 2786.8 | 2630.9 |
 | π0 | 5181.8 | 5276.0 | 5137.5 | 5194.9 | 5156.2 | 5148.2 | 4018.5 | 4059.3 |
 | π0.5 | 5140.1 | 5085.7 | 5041.5 | 5075.6 | 5072.7 | 5046.7 | 4013.1 | 3924.4 |
+| MolmoAct2 | 8295.2 | 8092.8 | 8224.2 | 7991.6 | 8176.4 | 7945.0 | 6212.8 | 5875.7 |
 | OpenVLA-OFT | 8042.6 | 7872.2 | 7861.0 | 7785.3 | 7788.3 | 7756.1 | 5768.8 | 5620.6 |
+| Cosmos3 Policy | 42200.0 | 42352.2 | 41726.8 | 42374.4 | 41827.1 | 42189.1 | 30834.4 | 31552.9 |
 
 </details>
 
@@ -415,7 +451,9 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | π0.5 | 180.4 | 30.7 | 31.9 | 5.55 | 19.4 | 100 | 2500 | 97 |
 | Evo-1 | 539.2 | 28.3 | 29.1 | 15.26 | 18.7 | 76 | 2500 | 99 |
 | π0 | 586.7 | 33.2 | 35.0 | 19.48 | 23.8 | 82 | 2500 | 97 |
+| MolmoAct2 | 1216.6 | 30.6 | 34.7 | 37.17 | 21.3 | 100 | 2500 | 97 |
 | OpenVLA-OFT | 1237.3 | 29.9 | 32.4 | 37.04 | 20.7 | 96 | 2500 | 98 |
+| Cosmos3 Policy | 2743.4 | 20.7 | 30.2 | 56.92 | 12.0 | 100 | 2500 | 99 |
 
 ### Arc B390 iGPU (SYCL)
 
@@ -434,8 +472,10 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | Evo-1 | 266.6 | 27.1 | 27.4 | 7.24 | 17.3 | 93 | 2500 | 100 |
 | π0.5 | 272.0 | 29.9 | 30.6 | 8.14 | 19.8 | 85 | 2500 | 100 |
 | OpenVLA-OFT | 434.7 | 28.0 | 28.4 | 12.16 | 18.4 | 86 | 2500 | 98 |
+| MolmoAct2 | 878.0 | 26.0 | 28.2 | 22.84 | 15.3 | 100 | 2500 | 100 |
+| Cosmos3 Policy | 2661.8 | 28.2 | 28.4 | 75.03 | 18.9 | 83 | 2500 | 99 |
 
-Both GPU paths run the B390 at its 2500 MHz maximum for every model, with the GPU busy 97-100% of the time, and the package draws 24-35 W. SYCL costs less energy per call than the OpenVINO GPU plugin for every model but π0.5, GR00T N1.7 and ACT, mostly because it is faster.
+Both GPU paths run the B390 at its 2500 MHz maximum for every model, with the GPU busy 97-100% of the time, and the package draws 24-35 W (21 W for Cosmos3 Policy on the OpenVINO GPU plugin, below). SYCL costs less energy per call than the OpenVINO GPU plugin for every model but π0.5, GR00T N1.7, ACT and Cosmos3 Policy, mostly because it is faster.
 
 ### AI Boost NPU (OpenVINO NPU plugin)
 
@@ -453,6 +493,7 @@ Both GPU paths run the B390 at its 2500 MHz maximum for every model, with the GP
 | OpenVLA-OFT | 410.5 | 25.7 | 26.3 | 10.54 | 100 | 2050 | 97 |
 | π0.5 | 413.6 | 19.9 | 20.3 | 8.22 | 97 | 2050 | 98 |
 | π0 | 416.2 | 19.9 | 20.3 | 8.27 | 96 | 2050 | 98 |
+| Cosmos3 Policy | 3482.3 | 18.8 | 19.0 | 65.43 | 100 | 2050 | 99 |
 
 The NPU sits at 2050 MHz and is busy 96-98% of the time (81% for ACT, whose calls are too short to fill it). The package draws 16-26 W, and the NPU uses the least energy per call of the three accelerators for VLA-JEPA, Evo-1, GR00T N1.7, OpenVLA-OFT, TurboVLA and ACT. A few rows reach 90-100 °C on a short peak while their mean package power stays at 17-26 W.
 
@@ -471,7 +512,9 @@ The NPU sits at 2050 MHz and is busy 96-98% of the time (81% for ACT, whose call
 | Evo-1 | 4121.2 | 34.5 | 37.2 | 142.27 | 100 | 4388 | 3422 | 99 / 0 | 41 (min 33.8) | - |
 | π0.5 | 6932.2 | 30.7 | 33.7 | 212.52 | 100 | 4159 | 3330 | 99 / 0 | 31 (min 24.8) | PL1 |
 | π0 | 6972.6 | 30.7 | 33.8 | 214.38 | 100 | 4173 | 3361 | 99 / 0 | 31 (min 24.8) | PL1 |
+| MolmoAct2 | 10514.4 | 30.6 | 35.7 | 321.90 | 100 | 4146 | 3354 | 98 / 0 | 31 (min 24.8) | PL1 |
 | OpenVLA-OFT | 11000.1 | 29.9 | 33.1 | 328.65 | 100 | 4069 | 3318 | 99 / 0 | 30 (min 24.8) | PL1 |
+| Cosmos3 Policy | 55440.9 | 26.8 | 29.2 | 1483.32 | 100 | 3954 | 2847 | 99 / 0 | 27 (min 22.5) | PL1 |
 
 ### ggml CPU backend
 
@@ -490,8 +533,10 @@ The NPU sits at 2050 MHz and is busy 96-98% of the time (81% for ACT, whose call
 | π0.5 | 4582.1 | 44.6 | 46.0 | 204.58 | 96 | 3763 | 3038 | 94 / 94 | 45 (min 42.8) | PL1 |
 | π0 | 4673.2 | 44.6 | 46.6 | 208.25 | 98 | 3781 | 3053 | 94 / 92 | 45 (min 42.8) | PL1 |
 | OpenVLA-OFT | 7511.8 | 43.6 | 45.7 | 327.31 | 100 | 3709 | 2945 | 96 / 97 | 44 (min 36) | PL1 |
+| MolmoAct2 | 7904.4 | 42.3 | 46.0 | 334.57 | 100 | 3698 | 2935 | 92 / 93 | 43 (min 36) | PL1 |
+| Cosmos3 Policy | 41727.1 | 34.2 | 37.8 | 1428.78 | 99 | 3325 | 2650 | 94 / 96 | 34 (min 29.2) | PL1 |
 
-OpenVINO's CPU plugin runs on the 4 P-cores only and leaves the E-cores idle. Those 4 cores reach 98-100 °C within the 30 s, and `thermald` holds PL1 at 30-44 W on average, so the package draws 30-35 W. ggml's CPU backend uses the P- and E-cores together and runs at the 45 W limit (PL1 is the limit reason for every model but Octo-Small). It is faster for every model, at about the same energy per call.
+OpenVINO's CPU plugin runs on the 4 P-cores only and leaves the E-cores idle. Those 4 cores reach 98-100 °C within the 30 s, and `thermald` holds PL1 at 27-44 W on average, so the package draws 27-35 W. ggml's CPU backend uses the P- and E-cores together and runs at the 45 W limit (PL1 is the limit reason for every model but Octo-Small). Cosmos3 Policy's 42 s calls are the exception: `thermald` lowered PL1 to 34 W on average (29 W at its lowest). It is faster for every model, at about the same energy per call.
 
 ## Not run
 
@@ -519,6 +564,7 @@ OpenVINO's CPU plugin runs on the 4 P-cores only and leaves the E-cores idle. Th
 
 - **BitVLA**: N/A off CUDA. The only published GGUF is int2-packed, and only CUDA builds load it.
 - **Octo-Small**: not supported on OpenVINO. It fails on the NPU with the same GroupNorm error as on the GPU.
+- **MolmoAct2**: did not finish compiling. A single-call trial was stopped after an hour, still in the NPU compiler.
 
 ### OpenVINO CPU plugin
 
@@ -542,12 +588,21 @@ OpenVINO compiles each graph on the first predict. The warmup calls absorb it, s
 | SmolVLA | 34 s | 396-397 s | 1-2 s |
 | π0, π0.5 | 39-76 s | 518-563 s | 9-19 s |
 | OpenVLA-OFT | 66-115 s | 842-852 s | 44-86 s |
+| Cosmos3 Policy | 20-27 s | 154-155 s | 10-12 s |
+| MolmoAct2 | 749-754 s | over 1 h (not run) | 18-19 s |
 
 Do not set `GGML_OPENVINO_CACHE_DIR` to skip the compile; [`docs/backend/ov.md`](../backend/ov.md) explains why.
 
 π0's F32 default on the GPU cost 2.5x in the previous round (`a83bcad`, llama.cpp `b11223`, PL1 25 W). With `GGML_OPENVINO_GPU_PRECISION=f16`, π0 ran at 254.6 ms mean (min 253.6) against 625.1 ms, with 15556 MiB of device buffers against 25056, but its gripper then flips early on some inputs (below). [`docs/backend/ov.md`](../backend/ov.md) explains why π0 needs F32 there.
 
 A latency is not a correctness check. π0 is the one arch [`docs/backend/ov.md`](../backend/ov.md) lists as wrong on the NPU, so in the previous round we compared its actions on 48 fixed inputs (2 views, 16-token prompts) with the ggml CPU build at F32 weights. On the GPU, at its F32 default, dims 0-5 are within 7.3e-4 and the gripper changes sign at the same step as the reference in all 48 chunks. On the NPU, dims 0-5 are within 3.7e-2 (median 8.3e-3), and in 1 of the 48 chunks the gripper flips one step early, a max|Δ| of 2.0. The GPU at F16 does the same: 2.8e-2 on dims 0-5 and one chunk in 48 with an early flip. The NPU has no F32 mode, so π0 is still not one to run there.
+
+MolmoAct2 and Cosmos3 Policy were checked in this round on 16 inputs (2 views, 16-token prompts) against the ggml CPU build at F32 weights. The table gives the largest error over the real action dims (MolmoAct2's first 7 of 32; all 10 of Cosmos3 Policy's), across the 16 action chunks. None has a flipped gripper, and all are in line with CUDA (3.5e-3 and 5.3e-3 on the RTX 3090):
+
+| | SYCL | GPU plugin | NPU plugin | OpenVINO CPU plugin | ggml CPU (bf16) |
+|---|--:|--:|--:|--:|--:|
+| MolmoAct2 | 5.3e-3 | 5.4e-5 | not run | 5.3e-5 | 2.5e-3 |
+| Cosmos3 Policy | 7.9e-3 | 1.5e-2 | 1.9e-2 | 5.7e-6 | 5.9e-3 |
 
 The chip runs under a 45 W long-term power limit, and `thermald --adaptive` lowers it when the package runs hot. A reading every 10 s found PL1 at 45 W for 87% of the SYCL section, 96% of the OpenVINO GPU section and 90% of the NPU section (whose long compiles load the CPU), but only 26% of the OpenVINO CPU section and 14% of the ggml CPU section. There the package's median temperature was 94-95 °C and PL1 dropped as low as 22 W. At the end of the SYCL, ggml CPU and OpenVINO CPU sections it read 42.75, 33.75 and 38.25 W over a 1 s window. The first timed calls of a process can run at boost power, so on the CPU sections read `mean` or `p50` for sustained latency.
 
@@ -560,9 +615,10 @@ The 2D im2col fold costs VLA-Adapter about 7% on the OpenVINO CPU plugin. In the
 Some rows have more than 2% spread between processes. The reported row is always the process with the lowest mean:
 
 - SYCL and the NPU stayed within 2% for every row.
+- Cosmos3 Policy on the OpenVINO GPU plugin changes speed from call to call, between 1.5 s and 4.8 s, in every process and with every flag set. Its three processes gave means of 2369.1, 2322.6 and 2517.3 ms with the same 1.50 s minimum, and the re-run of `--weight-dtype f16` 2645.1, 1954.7 and 2940.3 ms. Its row and its `vs defaults` figure are therefore noisy; the minimum is the stable number. In its power run the package drew 21 W at 99% GPU busy, less than for any other GPU row.
 - On the OpenVINO GPU plugin, π0's processes gave 756.8, 586.9 and 586.5 ms, and OpenVLA-OFT's 1238.6, 1207.4 and 1705.6 ms. These two hold 25055 and 42611 MiB of device buffers out of 62 GiB of shared RAM. GR00T N1.5 runs at one of two speeds: its processes gave 100.0, 121.8 and 145.1 ms, and its screen 175.2 ms at the defaults against 98.1 ms with `--flash-attn`, but the re-run of `--flash-attn` gave 183.6, 180.9 and 176.5 ms. GR00T N1.6 gave 116.7, 119.1 and 110.3 ms, and Evo-1 555.4, 549.5 and 567.4 ms. Of the re-runs, Evo-1 with `--flash-attn` gave 464.9, 466.3 and 442.6 ms, and OpenVLA-OFT 1487.2, 1107.4 and 1263.4 ms.
 - On the OpenVINO CPU plugin, SmolVLA gave 1662.1, 1707.3 and 1719.6 ms, π0.5 7158.2, 7576.1 and 7210.9 ms, and ACT 81.9, 86.6 and 84.7 ms.
-- On the ggml CPU backend, most rows spread 1-3% between processes, and TurboVLA 7% (above). Of the re-runs, VLA-JEPA with `--weight-dtype f16 --flash-attn` gave 711.3, 741.0 and 758.2 ms, and OpenVLA-OFT 5811.0, 5942.1 and 5984.4 ms.
+- On the ggml CPU backend, most rows spread 1-3% between processes, TurboVLA 7% (above), and MolmoAct2 8% (7717.2, 8061.5 and 8318.3 ms, slower with each of the back-to-back processes). Of the re-runs, VLA-JEPA with `--weight-dtype f16 --flash-attn` gave 711.3, 741.0 and 758.2 ms, and OpenVLA-OFT 5811.0, 5942.1 and 5984.4 ms.
 
 Three SYCL opt-ins, switched on by environment variable, are not in the tables above. They were measured in the previous round (`a83bcad`, llama.cpp `b11223`, PL1 25 W) with the report's protocol:
 

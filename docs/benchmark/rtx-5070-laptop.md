@@ -15,6 +15,7 @@ engine only: no transport, no simulator, and no claim about task success.
 | Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
 | llama.cpp | `v1.0.0` |
 | Date | 2026-12-05 23:41 to 2026-12-06 00:49 (UTC+07) |
+| MolmoAct2, Cosmos3 Policy | 2026-12-07 19:49 to 19:59 (UTC+07) at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO files; same build |
 | Build | `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_BUILD_TYPE=Release` (`GGML_NATIVE=ON`) |
 | Runtime flags | defaults; the fastest flags per model are in the second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
@@ -43,6 +44,8 @@ the `libero_object` variant. Settings not listed are the defaults.
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -54,6 +57,11 @@ the `libero_object` variant. Settings not listed are the defaults.
 - **ACT** is an ALOHA checkpoint (sim transfer cube,
   `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ## Latency and memory
 
@@ -75,6 +83,7 @@ vision stage separately.
 | Evo-1 | 1 | 448 | 129.7 | 131.9 | 131.0 | 135.2 | 52.6 | 1700 | 901 |
 | π0.5 | 2 | 224 | 145.1 | 145.3 | 145.2 | 145.5 | 29.6 | 5762 | 901 |
 | π0 | 2 | 224 | 145.2 | 145.4 | 145.4 | 145.4 | 29.5 | 5720 | 897 |
+| Cosmos3 Policy | 2 | 256 | 2497.4 | 2498.0 | 2498.1 | 2498.4 | 10.4 | 6336 | 1894 |
 
 ### Fastest configuration
 
@@ -110,6 +119,7 @@ to these rows.
 | Evo-1 | `--weight-dtype f16 --flash-attn` | 104.8 | 104.9 | 104.9 | 105.0 | 30.7 | 1654 | 838 | -20% |
 | π0 | `--weight-dtype f16 --flash-attn` | 110.1 | 113.7 | 113.9 | 115.9 | 20.0 | 5554 | 849 | -22% |
 | π0.5 | `--weight-dtype f16 --flash-attn` | 119.0 | 121.0 | 121.1 | 122.4 | 16.4 | 5752 | 866 | -17% |
+| Cosmos3 Policy | `--flash-attn --mm-prec default` | 1484.5 | 1484.8 | 1484.8 | 1485.0 | 10.5 | 6274 | 1894 | -41% |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -128,6 +138,7 @@ to these rows.
 | Evo-1 | 129.6 | 117.9 | 131.1 | 117.9 | 131.4 | 117.8 | 119.1 | 105.1 | 134.2 |
 | π0.5 | 145.6 | 145.8 | 146.0 | 145.6 | 145.7 | 145.7 | 120.0 | 119.9 |  |
 | π0 | 145.9 | 153.1 | 145.8 | 153.1 | 145.8 | 153.2 | 119.2 | 111.7 | 156.0 |
+| Cosmos3 Policy | 2498.8 | 2388.1 | 1579.8 | 1485.0 | 2498.8 | 2388.0 | 2498.8 | 2388.3 |  |
 
 </details>
 
@@ -154,6 +165,7 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | Evo-1 | 131.9 | 78.1 | 80.8 | 10.31 | 76 | 2092 | 12001 | 99 | power cap |
 | π0.5 | 145.2 | 72.7 | 73.2 | 10.56 | 72 | 2152 | 12001 | 99 | power cap |
 | π0 | 145.3 | 73.2 | 73.8 | 10.63 | 72 | 2160 | 12001 | 99 | power cap |
+| Cosmos3 Policy | 2498.5 | 76.4 | 76.9 | 190.99 | 80 | 2182 | 12001 | 100 | power cap |
 
 ## Not run
 
@@ -165,6 +177,7 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
   vla(openvla_oft): alloc_weights failed (OOM?)
   vla-bench: model_load failed
   ```
+- **MolmoAct2**: not attempted. Its 10.1 GB of weights do not fit in the card's 8 GB.
 
 ## Reproducing
 

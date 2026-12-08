@@ -19,6 +19,7 @@ NPU, so the same binary gives the CPU numbers.
 | Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
 | llama.cpp | `v1.0.0` |
 | Date | 2026-12-06 00:01 to 04:40 (UTC+07) |
+| MolmoAct2, Cosmos3 Policy | 2026-12-07 19:41 to 2026-12-08 04:16 (UTC+07) at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO files; same build |
 | Build | `scripts/build_windows_snapdragon.ps1 -Backend htp -HtpCert <cert.pfx> -LlamaDir <llama.cpp v1.0.0>` (servers included) |
 | Runtime flags | defaults; the fastest flags per model are in the second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. Power from one extra ~30 s process per model (see below). |
@@ -47,6 +48,8 @@ the `libero_object` variant. Settings not listed are the defaults.
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -58,6 +61,11 @@ the `libero_object` variant. Settings not listed are the defaults.
 - **ACT** is an ALOHA checkpoint (sim transfer cube,
   `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ### How the fastest configuration is picked
 
@@ -97,6 +105,7 @@ vision stage separately.
 | π0.5 | 2 | 224 | 1112.0 | 1118.4 | 1118.6 | 1121.2 | 281.9 | 5669 | 245 |
 | π0 | 2 | 224 | 1122.5 | 1138.3 | 1139.3 | 1145.1 | 284.2 | 5393 | 245 |
 | Evo-1 | 1 | 448 | 1660.5 | 1683.0 | 1683.4 | 1700.3 | 725.3 | 1524 | 276 |
+| Cosmos3 Policy | 2 | 256 | 14017.6 | 14460.0 | 14429.7 | 14668.0 | 359.1 | 6671 | 1579 |
 
 ### Fastest configuration: Hexagon NPU (with CPU fallback)
 
@@ -114,6 +123,7 @@ vision stage separately.
 | π0.5 | *(defaults)* | 1112.0 | 1118.4 | 1118.6 | 1121.2 | 281.9 | 5669 | 245 | - |
 | π0 | *(defaults)* | 1122.5 | 1138.3 | 1139.3 | 1145.1 | 284.2 | 5393 | 245 | - |
 | Evo-1 | *(defaults)* | 1660.5 | 1683.0 | 1683.4 | 1700.3 | 725.3 | 1524 | 276 | - |
+| Cosmos3 Policy | *(defaults)* | 14017.6 | 14460.0 | 14429.7 | 14668.0 | 359.1 | 6671 | 1579 | - |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -131,6 +141,7 @@ vision stage separately.
 | π0.5 | 1120.7 | 1117.8 | 1117.9 | 1120.0 | 1119.5 | 1119.2 | 1117.6 | 1118.3 | 2718.4 |
 | π0 | 1135.9 | 1142.7 | 1132.1 | 1138.6 | 1136.5 | 1141.7 | 1133.1 | 1144.4 | 2700.7 |
 | Evo-1 | 1690.2 | 1679.5 | 1678.1 | 1686.5 | 1699.1 | 1691.2 | 1678.5 | 1676.6 | 2901.2 |
+| Cosmos3 Policy | 14528.9 | 14416.5 | 14643.8 | 14443.4 | 14955.7 | 14338.3 | 14527.5 | 14645.2 | 25568.9 |
 
 </details>
 
@@ -153,6 +164,8 @@ vision stage separately.
 | Evo-1 | 1 | 448 | 7360.7 | 8197.9 | 8264.3 | 8525.8 | 3610.5 | 1354 | 1494 |
 | π0 | 2 | 224 | 13077.2 | 15109.3 | 14966.0 | 15847.8 | 2283.5 | 5302 | 5454 |
 | π0.5 | 2 | 224 | 13561.8 | 15201.7 | 15205.9 | 16016.6 | 2293.0 | 5644 | 5676 |
+| MolmoAct2 | 2 | 256 | 26483.1 | 27811.6 | 27721.1 | 28522.9 | 5.6 | 8685 | 8738 |
+| Cosmos3 Policy | 2 | 256 | 126406.0 | 130371.8 | 128890.1 | 132749.1 | 1074.8 | 6284 | 7684 |
 
 ### Fastest configuration: Oryon CPU (`VLA_DEVICE=cpu`)
 
@@ -170,6 +183,8 @@ vision stage separately.
 | Evo-1 | *(defaults)* | 7360.7 | 8197.9 | 8264.3 | 8525.8 | 3610.5 | 1354 | 1494 | - (re-run of `--weight-dtype f16`: 8572.0, not >3% faster) |
 | π0 | *(defaults)* | 13077.2 | 15109.3 | 14966.0 | 15847.8 | 2283.5 | 5302 | 5454 | - |
 | π0.5 | *(defaults)* | 13561.8 | 15201.7 | 15205.9 | 16016.6 | 2293.0 | 5644 | 5676 | - |
+| MolmoAct2 | *(defaults)* | 26483.1 | 27811.6 | 27721.1 | 28522.9 | 5.6 | 8685 | 8738 | - |
+| Cosmos3 Policy | *(defaults)* | 126406.0 | 130371.8 | 128890.1 | 132749.1 | 1074.8 | 6284 | 7684 | - |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -187,6 +202,8 @@ vision stage separately.
 | Evo-1 | 8710.8 | 8863.9 | 8459.0 | 8439.4 | 16524.3 | 16325.3 | 8213.7 | 8260.5 | 9250.3 |
 | π0 | 16089.2 | 16100.9 | 16258.8 | 16148.8 | 32070.8 | 31218.6 | 15882.0 | 16141.0 | 16336.8 |
 | π0.5 | 16009.3 | 15891.8 | 16147.4 | 16108.9 | 31767.9 | 31216.7 | 15793.8 | 15667.7 | 15934.2 |
+| MolmoAct2 | 28586.8 | 28002.6 | 28549.0 | 27785.8 | 53045.1 | 52649.1 | 28523.5 | 27966.3 | 29236.1 |
+| Cosmos3 Policy | 134710.7 | 137935.5 | 138050.9 | 139595.1 | 278094.3 | 278377.2 | 139261.0 | 139642.6 | 141555.4 |
 
 </details>
 
@@ -214,6 +231,7 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | π0.5 | 1111.3 | 18.2 | 20.3 | 20.19 | 3.2 | 56 | 2957 / 1479 | 9 |
 | π0 | 1137.6 | 12.2 | 14.0 | 13.86 | 0.9 | 55 | 2558 / 2691 | 3 |
 | Evo-1 | 1678.6 | 21.1 | 27.6 | 35.37 | 7.0 | 58 | 2954 | 19 |
+| Cosmos3 Policy | 14646.2 | 18.3 | 21.8 | 268.17 | 5.3 | 62 | 2957 | 40 |
 
 ### Oryon CPU (`VLA_DEVICE=cpu`)
 
@@ -231,6 +249,8 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | Evo-1 | 8630.9 | 31.7 | 35.4 | 273.94 | 18.9 | 72 | 2381 | 81 |
 | π0 | 16183.8 | 31.0 | 34.6 | 501.70 | 18.1 | 75 | 2189 | 74 |
 | π0.5 | 16190.3 | 31.2 | 37.5 | 505.46 | 18.2 | 75 | 2189 | 74 |
+| MolmoAct2 | 28362.1 | 25.1 | 28.1 | 711.89 | 14.0 | 75 | 1920 | 65 |
+| Cosmos3 Policy | 141906.4 | 25.5 | 30.0 | 3615.78 | 14.1 | 76 | 1920 | 65 |
 
 ## Not run
 
@@ -242,6 +262,12 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
   vla(bitvla): int2-packed GGUF requires a CUDA build (VLA_BITVLA_CUDA_KERNELS); use the bf16 GGUF for CPU.
   ```
 - **OpenVLA-OFT**: not attempted. Its 14 GiB of weights do not fit next to Windows in 16 GB of RAM.
+- **MolmoAct2**: does not fit. The NPU session maps about 3 GB (`vmem 3137445888`), and its 10.1 GB of weights fail to map, also with `GGML_HEXAGON_MBUF=256,256`:
+
+  ```text
+  ggml-hex: HTP0 buffer mapping failed : domain_id 3 size 1059196928 fd 87 error 0x00000200
+  ggml-hex: HTP0 possibly out of IOVA space, try --no-host
+  ```
 
 ### Oryon CPU (`VLA_DEVICE=cpu`)
 
@@ -263,6 +289,10 @@ The NPU rows are 1.5x to 10x faster than at b11223 (`c93ca0a`, 2026-09-30): Smol
 The default weight dtype is F16. On the CPU, `--weight-dtype f16` tracks the defaults and `--weight-dtype bf16` is about 2x slower. On the NPU, `--weight-dtype bf16` now costs nothing, where at b11223 it was 3x to 10x slower. TurboVLA's checkpoint is F32 and stays F32 at the defaults. On the NPU that no longer matters (it was 4x slower than `--weight-dtype f16` at b11223); on the CPU, `--weight-dtype f16 --flash-attn` still saves 14%.
 
 The CPU rows of the models that run F16 weights are 35% to 60% slower than at b11223, and most of that is the build, not the laptop. TurboVLA, whose checkpoint is F32, does not move (590.4 against 591.2 ms), and Octo-Small, also F32, is 20% slower, no more than the laptop alone accounts for (below). That points at the F16 matrix path. Back to back on 2026-12-06, the b11223 binary (`c93ca0a`) and this one ran SmolVLA on the CPU at 2304 and 2498 ms against 3086 and 3267 ms mean with 8 threads, and at 3904 and 4122 ms against 5769 and 5778 ms with `VLA_N_THREADS=4`. Both binaries have the same compiler flags (`-march=armv8.7a+fp16+dotprod+i8mm`). The same A/B on an x86 desktop CPU under Linux (i5-12400F, b11223 `297b9c9` against this branch) shows no change (2305 vs 2292 ms), so the slowdown is in the Arm CPU path. It is not yet pinned to a commit. The rest is the laptop: the b11223 binary itself ran Octo-Small at 133 ms against 112 ms in September, with Windows' background work running. The CPU rows also vary more than on the desktop hosts: π0.5's `min` is 13.6 s against a 15.2 s `mean`.
+
+**Cosmos3 Policy's actions are wrong on this laptop**, on the NPU and the CPU alike; its rows are a latency only. On 16 fixed inputs against the x86 CPU build with F32 weights, Cosmos3 Policy's actions match to within 2e-2 (max error over the 10 action dims) on every x86 host: CUDA, ROCm, SYCL, the three OpenVINO devices and the CPU. On every Arm host they are off by 0.2 to 0.4: the Apple M4 (Metal, and a build without Metal), the Jetson AGX Orin (CUDA and CPU), and the Snapdragon X (Hexagon NPU and Oryon CPU). Each host's backends agree with each other to about 1e-3, so the difference comes from host-side code, not from a backend. Part of it is known: the video noise is drawn with `std::normal_distribution`, whose algorithm is left to the C++ library, and libc++ (macOS) draws different numbers than libstdc++ (Linux). The Jetson draws the same noise as x86 and still differs, so there is a second cause, not yet found. On 8 inputs through `vla_predict_check`, the NPU's largest error is 0.71, on a gripper dim.
+
+The Hexagon NPU runs Cosmos3 Policy with flash attention on by default. With `--flash-attn 0` it takes 25.6 s instead of 14.4 s per call.
 
 ## Reproducing
 
