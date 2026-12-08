@@ -77,10 +77,10 @@ struct Gr00tN1d7ModelArch : public ModelArchBase {
     gguf_reader        io{"gr00tn1d7"};
 
     struct MainKey {
-        int64_t seq=-1, n_img=-1, seq_txt=-1, nsteps=-1; bool deepstack=false, fused=false, img_u8=false;
+        int64_t seq=-1, n_img=-1, seq_txt=-1, nsteps=-1; bool deepstack=false, fused=false, img_u8=false; bool rtc=false;
         bool operator==(const MainKey & o) const {
             return seq==o.seq && n_img==o.n_img && seq_txt==o.seq_txt &&
-                   nsteps==o.nsteps && deepstack==o.deepstack && fused==o.fused && img_u8==o.img_u8;
+                   nsteps==o.nsteps && deepstack==o.deepstack && fused==o.fused && img_u8==o.img_u8 && rtc==o.rtc;
         }
     };
     struct MainIO {
@@ -94,10 +94,12 @@ struct Gr00tN1d7ModelArch : public ModelArchBase {
         // They are also flagged as outputs: the graph allocator may otherwise
         // reuse an input's memory after its last reader within a compute.
         bool consts_set = false;
+        RtcIO rtc;
     };
     graph_cache<MainKey, MainIO> mg;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 };
 
 namespace {
@@ -404,7 +406,15 @@ std::vector<float> Gr00tN1d7ModelArch::predict(const Inputs& in) {
 
     ggml_tensor * eagle = nullptr, * vl_embs = nullptr;
     std::vector<ggml_tensor*> lm_h_dump, vlsa_dump;
-    const MainKey mkey{ SEQ, n_img, SEQ_TXT, num_steps, inject_deepstack, fused, img_u8 };
+    // GR00T returns normalised actions and the caller un-normalises them, so the
+    // previous chunk comes back in model space already.
+    RtcPlan rtc;
+    if (!rtc_plan("gr00tn1d7", in.rtc, AH, AD, cfg.real_action_dim, (int) num_steps, FlowDir::NOISE_AT_ZERO,
+                  [](int64_t, float a) { return a; }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
+    const MainKey mkey{ SEQ, n_img, SEQ_TXT, num_steps, inject_deepstack, fused, img_u8, rtc_graph };
     const size_t main_nodes = 65536 + (size_t) num_steps*64*(dit_layers+1);
     const bool built = mg.ensure(backend, mkey, main_nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(main_nodes, false),
                                  [&](ggml_context * C, MainIO & gio) -> ggml_cgraph * {
@@ -488,8 +498,10 @@ std::vector<float> Gr00tN1d7ModelArch::predict(const Inputs& in) {
     ggml_tensor * vl_img = ggml_get_rows(C, vl_embs, t_img_idx);
     ggml_tensor * vl_txt = (t_txt_idx ? ggml_get_rows(C, vl_embs, t_txt_idx) : vl_img);
 
+    if (rtc_graph)
+        gio.rtc = rtc_inputs(C, AD, AH, (int) num_steps);
     ggml_tensor * actions = aex.denoise(C, dit, times, dit_interleave != 0, 2*attend_text_every_n, t_state, nullptr,
-                                        vl_txt, vl_img, t_x0);
+                                        vl_txt, vl_img, t_x0, rtc_graph ? &gio.rtc : nullptr);
     ggml_set_name(actions, "action_pred"); ggml_set_output(actions);
 
     gio.t_embeds=t_embeds; gio.t_pos=t_pos; gio.t_lmmask=t_lmmask; gio.t_state=t_state; gio.t_x0=t_x0;
@@ -521,6 +533,7 @@ std::vector<float> Gr00tN1d7ModelArch::predict(const Inputs& in) {
         ggml_backend_tensor_set(gio.t_state, st.data(), 0, ggml_nbytes(gio.t_state));
     }
     ggml_backend_tensor_set(gio.t_x0, x_init.data(), 0, ggml_nbytes(gio.t_x0));
+    rtc_upload(gio.rtc, rtc);
     if (fused) {
         if (dev_patchify) {
             const size_t per_view = ggml_nbytes(gio.t_img)/(size_t) n_views;

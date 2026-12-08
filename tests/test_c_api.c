@@ -21,6 +21,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 static int failures = 0;
@@ -47,6 +48,10 @@ int main(void) {
     vla_inputs in;
     memset(&in, 0, sizeof(in));
     check(vla_predict(NULL, &in, &act, &n) == VLA_ERR_ARG, "predict(NULL) is ERR_ARG");
+    vla_rtc rtc;
+    memset(&rtc, 0, sizeof(rtc));
+    check(vla_predict_rtc(NULL, &in, &rtc, &act, &n) == VLA_ERR_ARG, "predict_rtc(NULL) is ERR_ARG");
+    check(vla_supports_rtc(NULL) == 0, "supports_rtc(NULL) is 0");
 
     const char * gguf = getenv("VLA_TEST_GGUF");
     if (!gguf) {
@@ -98,14 +103,60 @@ int main(void) {
     int32_t rc = vla_predict(m, &in, &act, &n);
     check(rc == VLA_OK, "predict returns OK");
     check(act != NULL && n > 0, "predict returns a buffer");
+    float * plain = NULL;
+    int64_t plain_n = 0;
     if (rc == VLA_OK) {
         printf("action_len=%lld\n", (long long) n);
         for (int64_t i = 0; i < n; ++i) printf("%.9g\n", (double) act[i]);
+        plain = (float *) malloc((size_t) n * sizeof(float));
+        if (plain) { memcpy(plain, act, (size_t) n * sizeof(float)); plain_n = n; }
         vla_free_actions(act);
     }
 
     check(vla_last_stats(m, &st) == VLA_OK, "stats after predict");
     check(st.ms_total > 0.0f, "total time is positive");
+
+    /* RTC: the plain chunk, 5 rows executed, is the previous chunk. Its frozen
+     * rows must pull the new chunk toward it, and once the guided graph exists a
+     * request without a previous chunk must still match plain predict exactly. */
+    if (plain && vla_supports_rtc(m) && cfg.n_suffix > 8) {
+        const int64_t ad = cfg.max_action_dim, shift = 5, delay = 3;
+        memset(&rtc, 0, sizeof(rtc));
+        rtc.prev_chunk = plain + shift * ad;
+        rtc.n_prev = (int32_t) (cfg.n_suffix - shift);
+        rtc.inference_delay = (int32_t) delay;
+        float * guided = NULL;
+        int64_t gn = 0;
+        rc = vla_predict_rtc(m, &in, &rtc, &guided, &gn);
+        check(rc == VLA_OK && gn == plain_n, "predict_rtc returns a chunk");
+        if (rc == VLA_OK && gn == plain_n) {
+            double d_plain = 0.0, d_guided = 0.0;
+            for (int64_t r = 0; r < delay; ++r)
+                for (int64_t j = 0; j < cfg.real_action_dim; ++j) {
+                    const double p = rtc.prev_chunk[r * ad + j];
+                    d_plain  += fabs((double) plain[r * ad + j] - p);
+                    d_guided += fabs((double) guided[r * ad + j] - p);
+                }
+            printf("c api: rtc frozen-row L1 to previous chunk: plain %.6g, guided %.6g\n", d_plain, d_guided);
+            check(d_guided < 0.5 * d_plain, "rtc pulls the frozen rows toward the previous chunk");
+            vla_free_actions(guided);
+        }
+        rtc.n_prev = 0;
+        rtc.prev_chunk = NULL;
+        rc = vla_predict_rtc(m, &in, &rtc, &guided, &gn);
+        check(rc == VLA_OK && gn == plain_n && memcmp(guided, plain, (size_t) gn * sizeof(float)) == 0,
+              "guided graph without a previous chunk matches plain predict bit for bit");
+        if (rc == VLA_OK) vla_free_actions(guided);
+        rtc.prev_chunk = plain;
+        rtc.n_prev = (int32_t) cfg.n_suffix + 1;
+        check(vla_predict_rtc(m, &in, &rtc, &guided, &gn) == VLA_ERR_PREDICT, "rtc rejects n_prev > n_suffix");
+    } else if (plain) {
+        memset(&rtc, 0, sizeof(rtc));
+        rtc.prev_chunk = plain;
+        rtc.n_prev = 1;
+        check(vla_predict_rtc(m, &in, &rtc, &act, &n) == VLA_ERR_PREDICT, "rtc is refused where unsupported");
+    }
+    free(plain);
 
     free(noise); free(state); free(px);
     vla_model_free(m);

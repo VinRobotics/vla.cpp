@@ -28,6 +28,7 @@
 #include "modules/preprocess.h"
 #include "modules/prompt.h"
 #include "act_dtype.h"
+#include "rtc.h"
 #include "cuda/vla_cuda_ops.h"
 #include "sycl/vla_sycl_ops.h"
 
@@ -47,6 +48,7 @@ struct Pi0ModelArch : public ModelArchBase {
     ~Pi0ModelArch() override;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 
     ggml_backend_t        backend     = nullptr;
     ggml_backend_buffer_t weight_buf  = nullptr;
@@ -56,14 +58,15 @@ struct Pi0ModelArch : public ModelArchBase {
     scratch_ctx           vision_scratch;
 
     struct MainKey {
-        int64_t n_img=-1, n_lang=-1, nsteps=-1;
+        int64_t n_img=-1, n_lang=-1, nsteps=-1; bool rtc=false;
         bool operator==(const MainKey & o) const {
-            return n_img==o.n_img && n_lang==o.n_lang && nsteps==o.nsteps;
+            return n_img==o.n_img && n_lang==o.n_lang && nsteps==o.nsteps && rtc==o.rtc;
         }
     };
     struct MainIO {
         ggml_tensor *t_image_emb=nullptr,*t_lang_emb=nullptr,*t_prefix_pos=nullptr,*t_state=nullptr;
         ggml_tensor *t_x0=nullptr,*t_suffix_pos=nullptr,*t_full_mask=nullptr,*x_final=nullptr;
+        RtcIO rtc;
     };
     graph_cache<MainKey, MainIO> main_graph;
     // Opened once at load: reopening per predict re-parses the whole GGUF header.
@@ -356,8 +359,14 @@ std::vector<float> Pi0ModelArch::predict(const Inputs& in) {
         if (!io.fetch_rows_f32("token_embd.weight", lang_ids, lang_rows.data(), hidden_pl)) return {};
     }
 
+    RtcPlan rtc;
+    if (!rtc_plan("pi0", in.rtc, chunk, max_ad, cfg.real_action_dim, num_steps, FlowDir::NOISE_AT_ONE,
+                  [&](int64_t j, float a) { return (a-action_mean[j])/(action_std[j]+cfg.norm_eps); }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
     // Prefix + expert graph depends only on the token counts and step count.
-    const MainKey mkey{ n_img_tokens, n_lang, num_steps };
+    const MainKey mkey{ n_img_tokens, n_lang, num_steps, rtc_graph };
     const size_t max_nodes = (size_t) 64*n_layers*(num_steps+1) + 1024;
     const bool built = main_graph.ensure(backend, mkey,
                                          ggml_tensor_overhead()*max_nodes + ggml_graph_overhead_custom(max_nodes, false),
@@ -386,6 +395,8 @@ std::vector<float> Pi0ModelArch::predict(const Inputs& in) {
 
     // x_t is the flow-matching state; it stays F32 so num_steps Euler updates
     // do not accumulate in 8 mantissa bits.
+    if (rtc_graph)
+        gio.rtc = rtc_inputs(C, max_ad, chunk, num_steps);
     ggml_tensor * x_t = t_x0;
     std::vector<ggml_tensor *> v_steps(num_steps);
     for (int step=0; step<num_steps; ++step) {
@@ -401,6 +412,8 @@ std::vector<float> Pi0ModelArch::predict(const Inputs& in) {
         // h_actions is an offset slice of whole rows, so it is already contiguous
         ggml_tensor * v_t = as_type(C,
             ggml_add(C, mm_act(C, W_aout, h_actions, act_type), b_aout), GGML_TYPE_F32);
+        if (rtc_graph)
+            v_t = rtc_guide(C, gio.rtc, step, x_t, v_t, -(float) (1.0 + (double) step * (-1.0 / (double) num_steps)));
         v_steps[step] = v_t;
         x_t = ggml_add(C, x_t, ggml_scale(C, v_t, dt));
     }
@@ -496,6 +509,7 @@ std::vector<float> Pi0ModelArch::predict(const Inputs& in) {
         init_noise(in, (size_t) max_ad * chunk, x0h);
         ggml_backend_tensor_set(t_x0, x0h.data(), 0, ggml_nbytes(t_x0));
     }
+    rtc_upload(gio.rtc, rtc);
     {
 
         std::vector<float> mk((size_t) n_total * n_suf);

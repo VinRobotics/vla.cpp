@@ -88,6 +88,29 @@ Clients: the LIBERO and SimplerEnv runners in [EVAL.md](EVAL.md), and the
 real-robot client in the README's
 [Rollout on a real robot](../README.md#rollout-on-a-real-robot).
 
+### Real-Time Chunking
+
+SmolVLA, π0, π0.5 and GR00T N1.5 / N1.6 / N1.7 accept Real-Time Chunking
+guidance ([Black et al., 2025](https://www.physicalintelligence.company/research/real_time_chunking)),
+computed as LeRobot's `RTCProcessor` computes it. An asynchronous client that keeps executing the
+previous chunk while the next one is predicted sends the rows it has not executed yet in
+`PredictRequest.rtc`:
+
+| field | meaning |
+|---|---|
+| `prev_chunk` | the unexecuted rows, `n_prev * action_dim` floats, in the units the previous reply's `action_chunk` carried; row 0 is the action due next |
+| `inference_delay` | rows the robot executes while this request runs; those rows of the new chunk are held to `prev_chunk` |
+| `execution_horizon` | rows past which `prev_chunk` has no pull (0 selects 10; clamped to `n_prev`) |
+| `max_guidance_weight` | cap on the guidance weight (0 selects 10) |
+| `schedule` | how the pull fades between the two: `LINEAR` (default), `EXP`, `ONES`, `ZEROS` |
+
+The guidance adds a few elementwise ops to each denoising step, inside the cached graph. Once a
+request has carried `prev_chunk`, the model keeps the guided graph and feeds it zeros on requests
+without one, so the first request of an episode does not rebuild the graph and its output stays
+bit-identical to an unguided one. Other architectures answer a request with `prev_chunk` with an
+error. The same guidance is `vla::Inputs::rtc` in C++, `vla_predict_rtc` in C and
+`Model.predict(..., rtc=vla_cpp.Rtc(...))` in Python.
+
 ## Runtime flags
 
 The same on `vla-server`, `vla-cli` and `vla-bench` (`--help` for the full

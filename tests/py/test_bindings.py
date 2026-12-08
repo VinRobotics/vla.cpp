@@ -78,6 +78,13 @@ def main():
     check_struct(text, "vla_image", _ffi.Image, skip_types=("void",))
     check_struct(text, "vla_inputs", _ffi.Inputs,
                  skip_types=("vla_image", "float", "int32_t"))
+    # prev_chunk parses as type "const", which is not checked.
+    check_struct(text, "vla_rtc", _ffi.Rtc)
+    for name, value in (("VLA_RTC_LINEAR", _ffi.RTC_LINEAR), ("VLA_RTC_EXP", _ffi.RTC_EXP),
+                        ("VLA_RTC_ONES", _ffi.RTC_ONES), ("VLA_RTC_ZEROS", _ffi.RTC_ZEROS)):
+        m = re.search(name + r"\s*=\s*(\d+)", text)
+        assert m and int(m.group(1)) == value, f"{name} differs between vla.h and _ffi"
+    print("  RTC schedules match")
 
     for name in ("VLA_OK", "VLA_ERR_ARG", "VLA_ERR_PREDICT", "VLA_ERR_EXCEPTION"):
         assert name in text, f"{name} missing from vla.h"

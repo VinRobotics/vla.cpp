@@ -31,6 +31,30 @@ message PredictRequest {
   uint32         precomputed_img_emb_n_views = 7;
 
   repeated uint32 attention_mask = 8;
+
+  // Real-Time Chunking guidance; omit (or send no prev_chunk) for none.
+  RtcGuidance rtc = 9;
+}
+
+// Inpaints the new chunk onto the unexecuted tail of the previous one, as
+// LeRobot's RTCProcessor does. SmolVLA, pi0, pi0.5 and GR00T N1.5/N1.6/N1.7.
+message RtcGuidance {
+  enum Schedule {
+    LINEAR = 0;
+    EXP    = 1;
+    ONES   = 2;
+    ZEROS  = 3;
+  }
+  // Unexecuted rows of the previous chunk, n_prev * action_dim row-major, in the
+  // units the previous PredictResponse.action_chunk carried. Row 0 is due next.
+  repeated float prev_chunk          = 1;
+  // Rows the robot executes while this request runs.
+  uint32         inference_delay     = 2;
+  // 0 selects 10 (LeRobot's default); clamped to n_prev.
+  uint32         execution_horizon   = 3;
+  // 0 selects 10 (LeRobot's default).
+  float          max_guidance_weight = 4;
+  Schedule       schedule            = 5;
 }
 
 message PredictResponse {

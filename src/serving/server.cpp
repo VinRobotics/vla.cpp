@@ -230,11 +230,14 @@ struct Job {
     std::vector<float>   state;
     std::vector<float>   noise;
     std::vector<int32_t> attn_mask;
+
+    std::vector<float>   rtc_prev;
+    vla::RtcParams       rtc;
 };
 
 // Checks the request against the model and fills the job. Returns an empty
 // string on success, else the error to send back.
-std::string build_job(const vla::PredictRequest & req, const vla::Config & cfg, Job & job) {
+std::string build_job(const vla::PredictRequest & req, const vla::Config & cfg, bool rtc_ok, Job & job) {
     char buf[192];
     if (req.images_size() < 1 && req.precomputed_img_emb_size() == 0) {
         return "PredictRequest must contain images or precomputed_img_emb";
@@ -330,6 +333,37 @@ std::string build_job(const vla::PredictRequest & req, const vla::Config & cfg, 
     }
     if (req.attention_mask_size() > 0) {
         job.attn_mask.assign(req.attention_mask().begin(), req.attention_mask().end());
+    }
+    if (req.has_rtc() && req.rtc().prev_chunk_size() > 0) {
+        const vla::RtcGuidance & r = req.rtc();
+        if (!rtc_ok)
+            return "this model does not support RTC guidance";
+        const int ad = int(cfg.max_action_dim);
+        if (r.prev_chunk_size() % ad != 0 || r.prev_chunk_size() / ad > int(cfg.n_suffix)) {
+            std::snprintf(buf, sizeof(buf), "rtc.prev_chunk length %d is not n_prev * %d with n_prev <= %lld",
+                          r.prev_chunk_size(), ad, (long long) cfg.n_suffix);
+            return buf;
+        }
+        if (r.inference_delay() > uint32_t(cfg.n_suffix) || r.execution_horizon() > uint32_t(cfg.n_suffix)) {
+            std::snprintf(buf, sizeof(buf), "rtc.inference_delay and rtc.execution_horizon must be <= %lld",
+                          (long long) cfg.n_suffix);
+            return buf;
+        }
+        job.rtc_prev.assign(r.prev_chunk().begin(), r.prev_chunk().end());
+        const int bad = find_non_finite(job.rtc_prev.data(), static_cast<int>(job.rtc_prev.size()));
+        if (bad >= 0 || !std::isfinite(r.max_guidance_weight())) {
+            return "rtc carries a non-finite value (NaN/Inf)";
+        }
+        job.rtc.n_prev              = r.prev_chunk_size() / ad;
+        job.rtc.inference_delay     = int(r.inference_delay());
+        job.rtc.execution_horizon   = int(r.execution_horizon());
+        job.rtc.max_guidance_weight = r.max_guidance_weight();
+        switch (r.schedule()) {
+            case vla::RtcGuidance::EXP:   job.rtc.schedule = vla::RtcSchedule::EXP;   break;
+            case vla::RtcGuidance::ONES:  job.rtc.schedule = vla::RtcSchedule::ONES;  break;
+            case vla::RtcGuidance::ZEROS: job.rtc.schedule = vla::RtcSchedule::ZEROS; break;
+            default:                      job.rtc.schedule = vla::RtcSchedule::LINEAR; break;
+        }
     }
     return "";
 }
@@ -604,6 +638,10 @@ int main(int argc, char ** argv) {
             in.attention_mask   = job.attn_mask.empty() ? nullptr : job.attn_mask.data();
             in.attention_mask_n = static_cast<int>(job.attn_mask.size());
             in.timing_detail    = timing_detail;
+            if (!job.rtc_prev.empty()) {
+                job.rtc.prev_chunk = job.rtc_prev.data();
+                in.rtc             = &job.rtc;
+            }
 
             std::vector<float> action_chunk = vla::predict(model, in);
             const auto & st = vla::last_stats(model);
@@ -728,7 +766,7 @@ int main(int argc, char ** argv) {
         }
         job.rid = req.request_id();
 
-        const std::string err = build_job(req, cfg, job);
+        const std::string err = build_job(req, cfg, vla::supports_rtc(model), job);
         if (!err.empty()) {
             send_multipart(sock, job.envelope, make_error_response(job.rid, err));
             continue;

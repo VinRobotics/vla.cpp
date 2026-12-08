@@ -61,14 +61,15 @@ struct Gr00tN1d6ModelArch : public ModelArchBase {
     int64_t               c_mask_seq  = -1;
 
     struct MainKey {
-        int64_t seq=-1, n_img=-1, seq_txt=-1, nsteps=-1;
+        int64_t seq=-1, n_img=-1, seq_txt=-1, nsteps=-1; bool rtc=false;
         bool operator==(const MainKey & o) const {
-            return seq==o.seq && n_img==o.n_img && seq_txt==o.seq_txt && nsteps==o.nsteps;
+            return seq==o.seq && n_img==o.n_img && seq_txt==o.seq_txt && nsteps==o.nsteps && rtc==o.rtc;
         }
     };
     struct MainIO {
         ggml_tensor *t_embeds=nullptr,*t_pos=nullptr,*t_lmmask=nullptr,*t_state=nullptr,*t_x0=nullptr;
         ggml_tensor *t_img_idx=nullptr,*t_txt_idx=nullptr,*actions=nullptr;
+        RtcIO rtc;
     };
     graph_cache<MainKey, MainIO> main_graph;
     struct VisIO {
@@ -93,6 +94,7 @@ struct Gr00tN1d6ModelArch : public ModelArchBase {
     float   vlln_eps=1e-5f, connector_ln_eps=1e-5f;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 };
 
 namespace {
@@ -417,7 +419,15 @@ std::vector<float> Gr00tN1d6ModelArch::predict(const Inputs& in) {
     std::vector<float> x_init;
     init_noise(in, (size_t) AH*AD, x_init);
 
-    const MainKey mkey{ SEQ, n_img, SEQ_TXT, num_steps };
+    // GR00T returns normalised actions and the caller un-normalises them, so the
+    // previous chunk comes back in model space already.
+    RtcPlan rtc;
+    if (!rtc_plan("gr00tn1d6", in.rtc, AH, AD, cfg.real_action_dim, (int) num_steps, FlowDir::NOISE_AT_ZERO,
+                  [](int64_t, float a) { return a; }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
+    const MainKey mkey{ SEQ, n_img, SEQ_TXT, num_steps, rtc_graph };
     const size_t main_nodes = 65536 + (size_t) num_steps*64*(dit.cfg.layers+1);
     const bool built = main_graph.ensure(backend, mkey, main_nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(main_nodes, false),
                                          [&](ggml_context * C, MainIO & gio) -> ggml_cgraph * {
@@ -438,8 +448,10 @@ std::vector<float> Gr00tN1d6ModelArch::predict(const Inputs& in) {
         ggml_tensor * vl_img  = ggml_get_rows(C, vl_embs, t_img_idx);
         ggml_tensor * vl_txt  = t_txt_idx ? ggml_get_rows(C, vl_embs, t_txt_idx) : vl_img;
 
+        if (rtc_graph)
+            gio.rtc = rtc_inputs(C, AD, AH, (int) num_steps);
         ggml_tensor * actions = aex.denoise(C, dit, times, dit_interleave != 0, 2*attend_text_every_n, t_state, nullptr,
-                                            vl_txt, vl_img, t_x0);
+                                            vl_txt, vl_img, t_x0, rtc_graph ? &gio.rtc : nullptr);
         ggml_set_name(actions, "action_pred");
         ggml_set_output(actions);
 
@@ -473,6 +485,7 @@ std::vector<float> Gr00tN1d6ModelArch::predict(const Inputs& in) {
     ggml_backend_tensor_set(gio.t_state, st.data(), 0, ggml_nbytes(gio.t_state));
 
     ggml_backend_tensor_set(gio.t_x0, x_init.data(), 0, ggml_nbytes(gio.t_x0));
+    rtc_upload(gio.rtc, rtc);
     ggml_backend_tensor_set(gio.t_img_idx, prompt.image_pos.data(), 0, ggml_nbytes(gio.t_img_idx));
     if (gio.t_txt_idx)
         ggml_backend_tensor_set(gio.t_txt_idx, prompt.text_pos.data(), 0, ggml_nbytes(gio.t_txt_idx));

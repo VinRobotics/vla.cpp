@@ -27,6 +27,9 @@ add_test(NAME rope_conventions COMMAND test_rope_conventions)
 # Built as C so the public header stays C-clean.
 add_executable(test_c_api test_c_api.c)
 target_link_libraries(test_c_api PRIVATE vla)
+if(UNIX)
+    target_link_libraries(test_c_api PRIVATE m)
+endif()
 target_compile_options(test_c_api PRIVATE -Wall -Wextra)
 add_test(NAME c_api COMMAND test_c_api)
 
@@ -55,6 +58,14 @@ target_include_directories(test_config_guard PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_config_guard PRIVATE vla_core)
 target_compile_options(test_config_guard PRIVATE -Wall -Wextra)
 add_test(NAME config_guard COMMAND test_config_guard)
+
+# RTC prefix/guidance weights against LeRobot's RTCProcessor, and the guidance
+# graph on the CPU backend against the same math on the host.
+add_executable(test_rtc test_rtc.cpp)
+target_include_directories(test_rtc PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_rtc PRIVATE vla_core)
+target_compile_options(test_rtc PRIVATE -Wall -Wextra)
+add_test(NAME rtc COMMAND test_rtc)
 
 add_executable(test_prompt test_prompt.cpp)
 target_link_libraries(test_prompt PRIVATE vla_core)
