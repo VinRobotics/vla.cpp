@@ -106,8 +106,10 @@ previous chunk while the next one is predicted sends the rows it has not execute
 
 The guidance adds a few elementwise ops to each denoising step, inside the cached graph. Once a
 request has carried `prev_chunk`, the model keeps the guided graph and feeds it zeros on requests
-without one, so the first request of an episode does not rebuild the graph and its output stays
-bit-identical to an unguided one. Other architectures answer a request with `prev_chunk` with an
+without one, so the first request of an episode does not rebuild the graph. That output is
+bit-identical to an unguided one on CPU and CUDA; Hexagon (qf32 arithmetic) and OpenVINO (which compiles
+the guided graph separately) round it on their own, within 1e-7 and 4e-4 of it on the checkpoints we
+tried. Other architectures answer a request with `prev_chunk` with an
 error. The same guidance is `vla::Inputs::rtc` in C++, `vla_predict_rtc` in C and
 `Model.predict(..., rtc=vla_cpp.Rtc(...))` in Python.
 

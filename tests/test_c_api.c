@@ -159,8 +159,18 @@ int main(void) {
         rtc.n_prev = 0;
         rtc.prev_chunk = NULL;
         rc = vla_predict_rtc(m, &in, &rtc, &guided, &gn);
-        check(rc == VLA_OK && gn == plain_n && memcmp(guided, plain, (size_t) gn * sizeof(float)) == 0,
-              "guided graph without a previous chunk matches plain predict bit for bit");
+        /* Bit for bit on CPU and CUDA. Backends that round the guided graph on their own
+         * (Hexagon's qf32, OpenVINO compiling it separately) need VLA_TEST_RTC_TOL. */
+        const double tol = getenv("VLA_TEST_RTC_TOL") ? atof(getenv("VLA_TEST_RTC_TOL")) : 0.0;
+        double d_max = rc == VLA_OK && gn == plain_n ? 0.0 : INFINITY;
+        for (int64_t i = 0; rc == VLA_OK && gn == plain_n && i < gn; ++i) {
+            const double d = fabs((double) guided[i] - (double) plain[i]);
+            if (d > d_max || d != d) d_max = d;
+        }
+        printf("c api: rtc guided graph without a previous chunk: max|d| to plain %.3g (tolerance %.3g)\n", d_max, tol);
+        check(tol > 0.0 ? d_max <= tol
+                        : rc == VLA_OK && gn == plain_n && memcmp(guided, plain, (size_t) gn * sizeof(float)) == 0,
+              "guided graph without a previous chunk matches plain predict");
         if (rc == VLA_OK) vla_free_actions(guided);
         rtc.prev_chunk = plain;
         rtc.n_prev = (int32_t) cfg.n_suffix + 1;

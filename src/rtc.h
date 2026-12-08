@@ -29,7 +29,9 @@
 //
 // A graph built with the guidance computes the plain velocity exactly when gw
 // is all zeros (v + 0 == v), so an arch keeps the guided graph once it has one
-// and feeds zeros to requests without a previous chunk.
+// and feeds zeros to requests without a previous chunk. That holds bit for bit
+// on CPU and CUDA; Hexagon (qf32) and OpenVINO (compiling the guided graph
+// separately) can round it on their own.
 
 #pragma once
 

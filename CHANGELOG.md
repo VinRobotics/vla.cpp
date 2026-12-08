@@ -10,8 +10,10 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
   A request can carry the unexecuted rows of the previous chunk (`vla::Inputs::rtc`, `vla_predict_rtc`,
   `PredictRequest.rtc`, `Model.predict(..., rtc=...)`); each Euler step then pulls the new chunk toward
   them as LeRobot's `RTCProcessor` does (prefix schedules LINEAR / EXP / ONES / ZEROS, clipped guidance
-  weight), as three elementwise ops in the cached graph. Without a previous chunk the output is
-  bit-identical to before. `src/rtc.{h,cpp}`, `tests/test_rtc.cpp`.
+  weight), as three elementwise ops in the cached graph. A model that never gets a previous chunk computes
+  exactly what it did before. Once it has, requests without one run the guided graph with zero guidance:
+  bit-identical on CPU and CUDA, within 1e-7 on Hexagon and 4e-4 on OpenVINO GPU, which round or compile
+  that graph on their own. `src/rtc.{h,cpp}`, `tests/test_rtc.cpp`.
 - **New model: MolmoAct2** (`allenai/MolmoAct2-LIBERO`: SigLIP-so400m at 378 px with 2x2 attention
   pooling, a 36-layer Qwen3-style LM, and a 36-block flow-matching expert that cross-attends to each LM
   layer's keys and values; 10 Euler steps). `src/models/molmoact2.cpp` follows the checkpoint's
