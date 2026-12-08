@@ -83,7 +83,16 @@ int main(void) {
     vla_image img;
     img.data = px; img.w = side; img.h = side; img.format = VLA_PIXEL_U8;
 
-    int32_t lang[6] = { 1, 100, 200, 300, 400, 2 };
+    /* VLA_EXTRA_TOKEN / VLA_EXTRA_COUNT append a token the prompt needs, as in
+     * vla_predict_check (VLA-JEPA: 32 <|embodied_action|>, id 151697). */
+    const int n_extra = getenv("VLA_EXTRA_TOKEN") ? (getenv("VLA_EXTRA_COUNT") ? atoi(getenv("VLA_EXTRA_COUNT")) : 1) : 0;
+    int32_t * lang = (int32_t *) malloc((size_t) (6 + (n_extra > 0 ? n_extra : 0)) * sizeof(int32_t));
+    check(lang != NULL, "token buffer");
+    if (!lang) return 1;
+    const int32_t base[6] = { 1, 100, 200, 300, 400, 2 };
+    int n_lang = 6;
+    memcpy(lang, base, sizeof(base));
+    for (int i = 0; i < n_extra; ++i) lang[n_lang++] = (int32_t) atoi(getenv("VLA_EXTRA_TOKEN"));
     float * state = (float *) calloc((size_t) (cfg.max_state_dim > 0 ? cfg.max_state_dim : 1), sizeof(float));
     for (int i = 0; i < (int) cfg.real_state_dim; ++i) state[i] = 0.01f * (float) (i + 1);
 
@@ -96,7 +105,7 @@ int main(void) {
     in.images = &img;
     in.n_images = 1;
     in.lang_tokens = lang;
-    in.n_lang = 6;
+    in.n_lang = n_lang;
     in.state = state;
     in.noise = noise;
 
@@ -165,7 +174,7 @@ int main(void) {
     free(prev);
     free(plain);
 
-    free(noise); free(state); free(px);
+    free(noise); free(state); free(px); free(lang);
     vla_model_free(m);
 
     if (failures) { printf("c api: %d FAILURES\n", failures); return 1; }
