@@ -161,11 +161,12 @@ vla_exclude_fetched_targets(${llama_SOURCE_DIR})
 
 # Models compiled by ggml-compiler run from their GGUF through its runtime,
 # built here against this tree's ggml so one process holds one ggml (its
-# backends included). The runtime is pinned to a ggml-compiler commit and
-# checks that our llama.cpp tag is the one it was tested with.
+# backends included). The runtime follows ggml-compiler's main branch, where
+# its development continues, and checks that our llama.cpp tag is the one it
+# was tested with.
 option(VLA_COMPILED "Serve GGUFs written by ggml-compiler (fetches its runtime)" ON)
 if(VLA_COMPILED)
-    set(VLA_GGML_COMPILER_TAG "83d4b52ae9bd62f24b42b9a1179a0ac2dcc552b9" CACHE STRING "ggml-compiler git ref providing the runtime")
+    set(VLA_GGML_COMPILER_TAG "main" CACHE STRING "ggml-compiler git ref providing the runtime")
     set(GGML_COMPILER_EXTERNAL_GGML     ON                 CACHE BOOL   "" FORCE)
     set(GGML_COMPILER_GGML_SOURCE_DIR   ${llama_SOURCE_DIR} CACHE PATH   "" FORCE)
     set(GGML_COMPILER_EXTERNAL_GGML_TAG ${VLA_LLAMA_TAG}    CACHE STRING "" FORCE)

@@ -94,8 +94,8 @@ Inputs are converted to the dtype the program declares (f32, f16 or i32), so a
 ## Build
 
 `VLA_COMPILED` (default ON) fetches ggml-compiler's `runtime/` at the ref in
-`VLA_GGML_COMPILER_TAG` and builds it against this tree's ggml with
-`GGML_COMPILED_EXTERNAL_GGML`; the runtime refuses a llama.cpp tag other than
+`VLA_GGML_COMPILER_TAG` (default `main`) and builds it against this tree's ggml with
+`GGML_COMPILER_EXTERNAL_GGML`; the runtime refuses a llama.cpp tag other than
 the one it was tested with, which is the tree's `VLA_LLAMA_TAG`. `-DVLA_COMPILED=OFF`
 drops the dependency; a compiled GGUF then fails to load with a message saying
 so. To build against a local ggml-compiler checkout:
