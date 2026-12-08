@@ -90,7 +90,7 @@ real-robot client in the README's
 
 ### Real-Time Chunking
 
-SmolVLA, π0, π0.5 and GR00T N1.5 / N1.6 / N1.7 accept Real-Time Chunking
+SmolVLA, π0, π0.5, GR00T N1.5 / N1.6 / N1.7, VLA-JEPA, MolmoAct2 and Evo1 accept Real-Time Chunking
 guidance ([Black et al., 2025](https://www.physicalintelligence.company/research/real_time_chunking)),
 computed as LeRobot's `RTCProcessor` computes it. An asynchronous client that keeps executing the
 previous chunk while the next one is predicted sends the rows it has not executed yet in

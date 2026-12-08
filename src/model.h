@@ -135,8 +135,8 @@ enum class RtcSchedule {
  *
  * Inpaints the new chunk onto the part of the previous one the robot has not
  * executed yet (Black et al., 2025), as LeRobot's RTCProcessor does. Supported
- * by the flow-matching heads: SmolVLA, pi0, pi0.5 and GR00T N1.5 / N1.6 / N1.7
- * (see @ref supports_rtc).
+ * by the flow-matching heads: SmolVLA, pi0, pi0.5, GR00T N1.5 / N1.6 / N1.7,
+ * VLA-JEPA, MolmoAct2 and Evo1 (see @ref supports_rtc).
  */
 struct RtcParams {
     /// Unexecuted rows of the previous chunk, [n_prev, max_action_dim] row-major,

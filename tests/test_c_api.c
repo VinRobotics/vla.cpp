@@ -116,13 +116,19 @@ int main(void) {
     check(vla_last_stats(m, &st) == VLA_OK, "stats after predict");
     check(st.ms_total > 0.0f, "total time is positive");
 
-    /* RTC: the plain chunk, 5 rows executed, is the previous chunk. Its frozen
+    /* RTC: the plain chunk, 5 rows executed (2 for short chunks) and offset by 0.05 (so it is not a
+     * chunk the model would produce anyway), is the previous chunk. Its frozen
      * rows must pull the new chunk toward it, and once the guided graph exists a
      * request without a previous chunk must still match plain predict exactly. */
-    if (plain && vla_supports_rtc(m) && cfg.n_suffix > 8) {
-        const int64_t ad = cfg.max_action_dim, shift = 5, delay = 3;
+    float * prev = plain ? (float *) malloc((size_t) plain_n * sizeof(float)) : NULL;
+    if (plain && vla_supports_rtc(m) && cfg.n_suffix >= 4) {
+        const int64_t ad = cfg.max_action_dim, shift = cfg.n_suffix > 8 ? 5 : 2, delay = cfg.n_suffix > 8 ? 3 : 2;
+        check(prev != NULL, "previous-chunk buffer");
+        if (!prev) return 1;
+        for (int64_t i = 0; i < plain_n - shift * ad; ++i)
+            prev[i] = plain[shift * ad + i] + ((i % ad) < cfg.real_action_dim ? 0.05f : 0.0f);
         memset(&rtc, 0, sizeof(rtc));
-        rtc.prev_chunk = plain + shift * ad;
+        rtc.prev_chunk = prev;
         rtc.n_prev = (int32_t) (cfg.n_suffix - shift);
         rtc.inference_delay = (int32_t) delay;
         float * guided = NULL;
@@ -156,6 +162,7 @@ int main(void) {
         rtc.n_prev = 1;
         check(vla_predict_rtc(m, &in, &rtc, &act, &n) == VLA_ERR_PREDICT, "rtc is refused where unsupported");
     }
+    free(prev);
     free(plain);
 
     free(noise); free(state); free(px);

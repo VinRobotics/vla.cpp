@@ -6,7 +6,7 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 
 ### Added
 
-- **Real-Time Chunking** for the flow-matching heads: SmolVLA, π0, π0.5 and GR00T N1.5 / N1.6 / N1.7.
+- **Real-Time Chunking** for the flow-matching heads: SmolVLA, π0, π0.5, GR00T N1.5 / N1.6 / N1.7, VLA-JEPA, MolmoAct2 and Evo1.
   A request can carry the unexecuted rows of the previous chunk (`vla::Inputs::rtc`, `vla_predict_rtc`,
   `PredictRequest.rtc`, `Model.predict(..., rtc=...)`); each Euler step then pulls the new chunk toward
   them as LeRobot's `RTCProcessor` does (prefix schedules LINEAR / EXP / ONES / ZEROS, clipped guidance

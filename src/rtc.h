@@ -22,10 +22,10 @@
 //   v'  = v_t + gw_s * (prev - x1)
 //
 // c_s and the sign of gw_s depend on which end of the flow is noise: the pi
-// family integrates t from 1 (noise) to 0 with x1 = x_t - t v_t, GR00T from 0 to
-// 1 with x1 = x_t + (1 - t) v_t. gw_s = +-g(tau_s) * w, where w is the prefix
-// weight of each chunk row and g the clipped guidance weight at tau_s, the
-// fraction of the flow already integrated.
+// family integrates t from 1 (noise) to 0 with x1 = x_t - t v_t; GR00T, VLA-JEPA,
+// MolmoAct2 and Evo1 from 0 to 1 with x1 = x_t + (1 - t) v_t. gw_s = +-g(tau_s) * w,
+// where w is the prefix weight of each chunk row and g the clipped guidance
+// weight at tau_s, the fraction of the flow already integrated.
 //
 // A graph built with the guidance computes the plain velocity exactly when gw
 // is all zeros (v + 0 == v), so an arch keeps the guided graph once it has one
@@ -46,7 +46,7 @@ namespace vla {
 /// Which end of the flow the noise sits at.
 enum class FlowDir {
     NOISE_AT_ONE,   ///< pi0, pi0.5, SmolVLA: t = 1 -> 0, x <- x + dt v with dt < 0.
-    NOISE_AT_ZERO,  ///< GR00T: t = 0 -> 1, x <- x + dt v with dt > 0.
+    NOISE_AT_ZERO,  ///< GR00T, VLA-JEPA, MolmoAct2, Evo1: t = 0 -> 1, x <- x + dt v with dt > 0.
 };
 
 /// LeRobot RTCProcessor.get_prefix_weights(start, end, total).

@@ -37,7 +37,8 @@ message PredictRequest {
 }
 
 // Inpaints the new chunk onto the unexecuted tail of the previous one, as
-// LeRobot's RTCProcessor does. SmolVLA, pi0, pi0.5 and GR00T N1.5/N1.6/N1.7.
+// LeRobot's RTCProcessor does. SmolVLA, pi0, pi0.5, GR00T N1.5/N1.6/N1.7,
+// VLA-JEPA, MolmoAct2 and Evo1.
 message RtcGuidance {
   enum Schedule {
     LINEAR = 0;

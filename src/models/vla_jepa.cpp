@@ -15,6 +15,7 @@
 #include "arch.h"
 #include "options.h"
 #include "model.h"
+#include "rtc.h"
 
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -59,13 +60,14 @@ struct VlaJepaModelArch : public ModelArchBase {
         ggml_tensor *conditioning=nullptr;
     };
     struct HeadKey {
-        int64_t nsteps=-1;
+        int64_t nsteps=-1; bool rtc=false;
         bool operator==(const HeadKey & o) const {
-            return nsteps==o.nsteps;
+            return nsteps==o.nsteps && rtc==o.rtc;
         }
     };
     struct HeadIO {
         ggml_tensor *t_cond=nullptr,*t_state=nullptr,*t_x0=nullptr,*actions=nullptr;
+        RtcIO rtc;
     };
     graph_cache<LmKey, LmIO>     lm_graph;
     graph_cache<HeadKey, HeadIO> head_graph;
@@ -94,6 +96,7 @@ struct VlaJepaModelArch : public ModelArchBase {
     gguf_reader        io{"vla_jepa"};
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 };
 
 namespace {
@@ -264,6 +267,14 @@ std::vector<float> VlaJepaModelArch::predict(const Inputs& in) {
     std::vector<float> x_init;
     init_noise(in, (size_t) AH*AD, x_init);
 
+    // VLA-JEPA integrates t from 0 (noise) to 1 like GR00T and returns
+    // normalised actions, so the previous chunk is in model space already.
+    RtcPlan rtc;
+    if (!rtc_plan("vla_jepa", in.rtc, AH, AD, AD, (int) num_steps, FlowDir::NOISE_AT_ZERO,
+                  [](int64_t, float a) { return a; }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
     std::vector<float> cond_host((size_t) H * num_future, 0.0f);
     {
         if (in.precomputed_img_emb) {
@@ -360,7 +371,7 @@ std::vector<float> VlaJepaModelArch::predict(const Inputs& in) {
         ggml_backend_tensor_get(conditioning, cond_host.data(), 0, cond_host.size()*sizeof(float));
     }
 
-    const HeadKey hkey{ num_steps };
+    const HeadKey hkey{ num_steps, rtc_graph };
     const size_t head_nodes = 8192 + (size_t) num_steps*64*(dit_layers+1);
     const bool head_built = head_graph.ensure(backend, hkey, head_nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(head_nodes, false),
                                               [&](ggml_context * C, HeadIO & gio) -> ggml_cgraph * {
@@ -374,6 +385,8 @@ std::vector<float> VlaJepaModelArch::predict(const Inputs& in) {
         dit.kv(C, dit.blk[i], t_cond, &Kc[i], &Vc[i]);
     ggml_tensor * future = future_tokens;
     const float dt = 1.0f/(float) num_steps;
+    if (rtc_graph)
+        gio.rtc = rtc_inputs(C, AD, AH, (int) num_steps);
 
     ggml_tensor * actions = t_x0;
     for (int64_t s=0; s<num_steps; ++s) {
@@ -392,6 +405,8 @@ std::vector<float> VlaJepaModelArch::predict(const Inputs& in) {
 
         ggml_tensor * last = ggml_cont(C, ggml_view_2d(C, model_output, OUTD, AH, model_output->nb[1], (size_t) (Nseq-AH)*model_output->nb[1]));
         ggml_tensor * vel = ffn_relu(C, ad_l1W, ad_l1b, ad_l2W, ad_l2b, last);
+        if (rtc_graph)
+            vel = rtc_guide(C, gio.rtc, (int) s, actions, vel, (float) (1.0 - (double) s/(double) num_steps));
         actions = ggml_add(C, actions, ggml_scale(C, vel, dt));
     }
     ggml_set_output(actions);
@@ -415,6 +430,7 @@ std::vector<float> VlaJepaModelArch::predict(const Inputs& in) {
         ggml_backend_tensor_set(t_state, st.data(), 0, ggml_nbytes(t_state));
     }
     ggml_backend_tensor_set(t_x0, x_init.data(), 0, ggml_nbytes(t_x0));
+    rtc_upload(hio.rtc, rtc);
 
     const auto td0 = std::chrono::steady_clock::now();
     graph_unique_names(hg);
