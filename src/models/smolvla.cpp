@@ -30,6 +30,7 @@
 #include "model.h"
 #include "modules/npu_vision.h"
 #include "modules/preprocess.h"
+#include "rtc.h"
 #include "scratch_ctx.h"
 
 #include "ggml.h"
@@ -258,6 +259,7 @@ struct SmolVLAModelArch : public ModelArchBase {
     ~SmolVLAModelArch() override;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 
     // In-tree SigLIP-B/16 vision tower (was llama.cpp clip.cpp mmproj).
     int64_t vit_hidden = 768, vit_layers = 12, vit_heads = 12, vit_inter = 3072;
@@ -315,7 +317,9 @@ struct SmolVLAModelArch : public ModelArchBase {
         ggml_tensor *mask_prefill = nullptr, *pos_prefill = nullptr, *mask_full = nullptr;
         ggml_tensor *mask_pfx_only = nullptr, *pos_full = nullptr, *pos_rebased = nullptr, *x_t = nullptr;
         std::vector<ggml_tensor *> k_cache, v_cache, k_leaf, v_leaf;
+        RtcIO rtc;
     };
+    // Keyed on 2 * n_views + rtc_graph.
     graph_cache<int, MainIO> main_graph;
 
     std::vector<ggml_tensor *> time_bcasts;
@@ -1551,7 +1555,7 @@ ggml_tensor * action_time_in(SmolVLAModelArch * m, ggml_context * ctx, ggml_tens
 }
 
 void build_graph(SmolVLAModelArch * m, ggml_context * ctx, SmolVLAModelArch::MainIO & io,
-                 int n_views, int64_t n_lang, bool kv_leaves) {
+                 int n_views, int64_t n_lang, bool kv_leaves, bool rtc) {
     Config cfg = m->cfg;
     cfg.n_img    = m->cfg.n_img*int64_t(n_views);
     cfg.n_lang   = n_lang;
@@ -1573,6 +1577,13 @@ void build_graph(SmolVLAModelArch * m, ggml_context * ctx, SmolVLAModelArch::Mai
                             io.mask_pfx_only, io.pos_full, io.pos_rebased}) {
         ggml_set_input(t);
     }
+    if (rtc)
+        io.rtc = rtc_inputs(ctx, cfg.max_action_dim, cfg.n_suffix, cfg.num_steps);
+    // LeRobot's time = 1 + step * dt, as the step's x1 = x_t - time * v_t uses it.
+    auto guide = [&](int step, ggml_tensor * x_t, ggml_tensor * v_t) {
+        return rtc ? rtc_guide(ctx, io.rtc, step, x_t, v_t, -(float) (1.0 + (double) step * (-1.0 / (double) cfg.num_steps)))
+                   : v_t;
+    };
 
     const float lang_scale = std::sqrt(static_cast<float>(cfg.hidden));
     ggml_tensor * img_emb_scaled  = ggml_scale(ctx, io.img_emb, lang_scale);
@@ -1618,7 +1629,7 @@ void build_graph(SmolVLAModelArch * m, ggml_context * ctx, SmolVLAModelArch::Mai
                     : fused_layer_cross(ctx, w, m->rms_spec, hs, xk[li], xv[li], io.pos_rebased,
                                         mask_pfx_only_f16, cfg);
             }
-            ggml_tensor * v_t = linear(ctx, m->W_aout, m->b_aout, rms_norm(ctx, hs, m->Wnorm_expert, cfg.rms_eps));
+            ggml_tensor * v_t = guide(step, x_t, linear(ctx, m->W_aout, m->b_aout, rms_norm(ctx, hs, m->Wnorm_expert, cfg.rms_eps)));
             x_t = ggml_add(ctx, x_t, ggml_scale(ctx, v_t, dt));
         }
         ggml_set_output(x_t);
@@ -1674,7 +1685,7 @@ void build_graph(SmolVLAModelArch * m, ggml_context * ctx, SmolVLAModelArch::Mai
                                                   io.pos_rebased, mask_pfx_only_f16, cfg);
             }
         }
-        ggml_tensor * v_t = linear(ctx, m->W_aout, m->b_aout, rms_norm(ctx, h, m->Wnorm_expert, cfg.rms_eps));
+        ggml_tensor * v_t = guide(step, x_t, linear(ctx, m->W_aout, m->b_aout, rms_norm(ctx, h, m->Wnorm_expert, cfg.rms_eps)));
         x_t = ggml_add(ctx, x_t, ggml_scale(ctx, v_t, dt));
     }
 
@@ -1854,15 +1865,23 @@ std::vector<float> predict_impl(SmolVLAModelArch* m, const Inputs& in) {
     const size_t max_nodes = size_t(64)*cfg.n_layers*(cfg.num_steps+1) + 1024;
     const size_t arena     = ggml_tensor_overhead()*max_nodes + ggml_graph_overhead_custom(max_nodes, false);
 
+    // The inverse of the output mapping at the end of predict.
+    RtcPlan rtc;
+    if (!rtc_plan("smolvla", in.rtc, cfg.n_suffix, cfg.max_action_dim, cfg.real_action_dim, cfg.num_steps,
+                  FlowDir::NOISE_AT_ONE,
+                  [&](int64_t j, float a) { return (a-m->action_mean[j])/(m->action_std[j]+cfg.norm_eps); }, rtc))
+        return {};
+    m->rtc_graph = m->rtc_graph || rtc.active;
+
     SmolVLAModelArch::MainIO * io = nullptr;
     ggml_cgraph * gf = nullptr;
     SmolVLAModelArch::MainIO phase_io;
     std::unique_ptr<ggml_context, decltype(&ggml_free)> phase_ctx(nullptr, ggml_free);
     std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)> phase_buf(nullptr, ggml_backend_buffer_free);
     if (!phase) {
-        const bool built = m->main_graph.ensure(m->backend, n_views, arena,
+        const bool built = m->main_graph.ensure(m->backend, 2*n_views + (m->rtc_graph ? 1 : 0), arena,
             [&](ggml_context * C, SmolVLAModelArch::MainIO & gio) -> ggml_cgraph * {
-                build_graph(m, C, gio, n_views, n_lang, false);
+                build_graph(m, C, gio, n_views, n_lang, false, m->rtc_graph);
                 ggml_cgraph * g = ggml_new_graph_custom(C, max_nodes, false);
                 ggml_build_forward_expand(g, gio.x_t);
                 return g;
@@ -1880,7 +1899,7 @@ std::vector<float> predict_impl(SmolVLAModelArch* m, const Inputs& in) {
             std::fprintf(stderr, "vla: ggml_init (compute) failed\n");
             return {};
         }
-        build_graph(m, phase_ctx.get(), phase_io, n_views, n_lang, true);
+        build_graph(m, phase_ctx.get(), phase_io, n_views, n_lang, true, rtc.active);
         // Graph inputs, not weights: tag them so a backend that reads buffer usage
         // (ggml-openvino) does not mistake the default ANY for a KV cache. gallocr
         // tags its own arena the same way.
@@ -1972,6 +1991,7 @@ std::vector<float> predict_impl(SmolVLAModelArch* m, const Inputs& in) {
     ggml_backend_tensor_set(io->mask_pfx_only, mask_prefix_only_host.data(), 0, mask_prefix_only_host.size()*sizeof(float));
     ggml_backend_tensor_set(io->pos_full,      pos_full_host.data(),         0, pos_full_host.size()         * sizeof(int32_t));
     ggml_backend_tensor_set(io->pos_rebased,   pos_rebased_host.data(),      0, pos_rebased_host.size()      * sizeof(int32_t));
+    rtc_upload(io->rtc, rtc);
 
     if (phase) {
         ggml_cgraph * gf_pre = ggml_new_graph_custom(phase_ctx.get(), 4096, false);

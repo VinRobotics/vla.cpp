@@ -19,6 +19,7 @@
 #include "gguf_reader.h"
 #include "loader.h"
 #include "modules/dit_head.h"
+#include "rtc.h"
 
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -52,9 +53,10 @@ struct ActionExpert {
 
     ggml_tensor * decode(ggml_context * C, ggml_tensor * model_out) const;
 
+    // rtc, when given, guides every step's velocity (src/rtc.h).
     ggml_tensor * denoise(ggml_context * C, const DitHead & dit, const FlowTimes & times, bool interleave, int64_t every2,
                           ggml_tensor * state, ggml_tensor * future, ggml_tensor * txt, ggml_tensor * img,
-                          ggml_tensor * x0) const;
+                          ggml_tensor * x0, const RtcIO * rtc = nullptr) const;
 
 private:
     ggml_context *        ctx = nullptr;

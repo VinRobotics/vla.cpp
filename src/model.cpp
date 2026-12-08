@@ -373,9 +373,17 @@ const Stats& last_stats(const Model* m) {
 
 std::vector<float> predict(Model* m, const Inputs& in) {
     if (!m || !m->impl) return {};
+    if (in.rtc && in.rtc->prev_chunk && in.rtc->n_prev > 0 && !m->impl->supports_rtc()) {
+        std::fprintf(stderr, "vla: this architecture does not support RTC guidance (Inputs::rtc)\n");
+        return {};
+    }
     set_flash_attn(m->fa);
     set_mm_prec_f32(m->mm);
     return m->impl->predict(in);
+}
+
+bool supports_rtc(const Model* m) {
+    return m && m->impl && m->impl->supports_rtc();
 }
 
 bool encode_images(Model* m, const ImageView* images, int n_images, std::vector<float>& out) {

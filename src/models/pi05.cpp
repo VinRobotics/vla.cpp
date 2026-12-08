@@ -30,6 +30,7 @@
 #include "foldquant.h"
 #include "layers/fq_linear.h"
 #include "act_dtype.h"
+#include "rtc.h"
 #include "layers/fused_ew.h"
 #include "env_flag.h"
 #include "cuda/vla_cuda_ops.h"
@@ -56,6 +57,7 @@ struct Pi05ModelArch : public ModelArchBase {
     ~Pi05ModelArch() override;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
     bool encode_images(const ImageView* images, int n_images, std::vector<float>& out) override;
 
     /// Runs the vision tower + projector on every view in one graph; returns its
@@ -99,9 +101,9 @@ struct Pi05ModelArch : public ModelArchBase {
     bool                  fq_fast     = false;
 
     struct MainKey {
-        int64_t n_img=-1, n_lang=-1, nsteps=-1;
+        int64_t n_img=-1, n_lang=-1, nsteps=-1; bool rtc=false;
         bool operator==(const MainKey & o) const {
-            return n_img==o.n_img && n_lang==o.n_lang && nsteps==o.nsteps;
+            return n_img==o.n_img && n_lang==o.n_lang && nsteps==o.nsteps && rtc==o.rtc;
         }
     };
     struct MainIO {
@@ -112,6 +114,7 @@ struct Pi05ModelArch : public ModelArchBase {
         std::vector<ggml_tensor *> t_view_rows;
         ggml_tensor *t_x0=nullptr,*t_suffix_pos=nullptr,*x_final=nullptr;
         ggml_tensor *t_prefix_mask=nullptr,*t_suffix_mask=nullptr;  // lang_bucket only
+        RtcIO rtc;
     };
     graph_cache<MainKey, MainIO> main_graph;
     // Opened once at load: reopening per predict re-parses the whole GGUF header.
@@ -807,8 +810,20 @@ std::vector<float> Pi05ModelArch::predict(const Inputs& in) {
         if (!io.fetch_rows_f32("token_embd.weight", lang_ids, lang_rows.data(), hidden_pl)) return {};
     }
 
+    // The inverse of the output mapping at the end of predict.
+    RtcPlan rtc;
+    if (!rtc_plan("pi05", in.rtc, chunk, max_ad, cfg.real_action_dim, num_steps, FlowDir::NOISE_AT_ONE,
+                  [&](int64_t j, float a) {
+                      if (!quantile_norm)
+                          return (a-action_mean[j])/(action_std[j]+cfg.norm_eps);
+                      const float span = action_q99[j]-action_q01[j];
+                      return span != 0.0f ? (a-action_q01[j])*2.0f/span-1.0f : -1.0f;
+                  }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
     // Prefix + expert graph depends only on the token counts and step count.
-    const MainKey mkey{ n_img_tokens, n_lang_g, num_steps };
+    const MainKey mkey{ n_img_tokens, n_lang_g, num_steps, rtc_graph };
     const size_t max_nodes = (size_t) 64*n_layers*(num_steps+1) + 1024;
     const bool built = main_graph.ensure(backend, mkey,
                                          ggml_tensor_overhead()*max_nodes + ggml_graph_overhead_custom(max_nodes, false),
@@ -865,6 +880,8 @@ std::vector<float> Pi05ModelArch::predict(const Inputs& in) {
             cV16[i] = ggml_cast(C, ggml_permute(C, cV[i], 0, 2, 1, 3), GGML_TYPE_F16);
         }
 
+    if (rtc_graph)
+        gio.rtc = rtc_inputs(C, max_ad, chunk, num_steps);
     ggml_tensor * x_t = t_x0;
     for (int step=0; step<num_steps; ++step) {
         auto mod = [&](int64_t j) {
@@ -886,6 +903,8 @@ std::vector<float> Pi05ModelArch::predict(const Inputs& in) {
 
         ggml_tensor * h_final = build_adarms(C, h, mod(2*n_layers), hidden_ex, cfg.rms_eps, nullptr);
         ggml_tensor * v_t = ggml_add(C, ggml_mul_mat(C, W_aout, h_final), b_aout);
+        if (rtc_graph)
+            v_t = rtc_guide(C, gio.rtc, step, x_t, v_t, -(float) (1.0 + (double) step * (-1.0 / (double) num_steps)));
         x_t = ggml_add(C, x_t, ggml_scale(C, v_t, dt));
     }
     ggml_tensor * x_final = x_t;
@@ -968,6 +987,7 @@ std::vector<float> Pi05ModelArch::predict(const Inputs& in) {
         init_noise(in, (size_t) max_ad * chunk, x0h);
         ggml_backend_tensor_set(t_x0, x0h.data(), 0, ggml_nbytes(t_x0));
     }
+    rtc_upload(gio.rtc, rtc);
     graph_unique_names(gf);
     const auto ti0 = clk::now();
     static const bool split_host = env_flag("VLA_PI05_HOST_SPLIT");

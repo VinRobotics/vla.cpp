@@ -126,6 +126,27 @@ typedef struct {
     int32_t           timing_detail;  ///< A vla_timing_detail value.
 } vla_inputs;
 
+/// RTC prefix-weight schedules; zero is LeRobot's default.
+typedef enum {
+    VLA_RTC_LINEAR = 0,
+    VLA_RTC_EXP    = 1,
+    VLA_RTC_ONES   = 2,
+    VLA_RTC_ZEROS  = 3,
+} vla_rtc_schedule;
+
+/// Real-Time Chunking guidance; mirrors vla::RtcParams (src/model.h). A zeroed
+/// struct plus prev_chunk/n_prev gives LeRobot's defaults.
+typedef struct {
+    /// Unexecuted rows of the previous chunk, [n_prev, max_action_dim] row-major,
+    /// in the units vla_predict returned them. Borrowed for the call.
+    const float * prev_chunk;
+    int32_t       n_prev;               ///< 0 = no guidance; at most n_suffix.
+    int32_t       inference_delay;      ///< Rows held fully to the previous chunk.
+    int32_t       execution_horizon;    ///< <= 0 selects 10.
+    float         max_guidance_weight;  ///< <= 0 selects 10.
+    int32_t       schedule;             ///< A vla_rtc_schedule value.
+} vla_rtc;
+
 /// Milliseconds. Phase fields are zero unless timing_detail was VLA_TIMING_PHASE.
 typedef struct {
     float ms_total;
@@ -154,6 +175,15 @@ VLA_API int32_t vla_model_config(const vla_model * m, vla_config * out);
 /// max_action_dim]; only the first real_action_dim columns carry values.
 VLA_API int32_t vla_predict(vla_model * m, const vla_inputs * in,
                             float ** out_actions, int64_t * out_n);
+
+/// vla_predict with Real-Time Chunking guidance. rtc may be NULL (then it is
+/// vla_predict). Returns VLA_ERR_PREDICT on an arch without RTC support or a
+/// malformed rtc (see vla_supports_rtc).
+VLA_API int32_t vla_predict_rtc(vla_model * m, const vla_inputs * in, const vla_rtc * rtc,
+                                float ** out_actions, int64_t * out_n);
+
+/// Non-zero if the loaded arch honours vla_predict_rtc's guidance.
+VLA_API int32_t vla_supports_rtc(const vla_model * m);
 
 VLA_API void vla_free_actions(float * actions);
 

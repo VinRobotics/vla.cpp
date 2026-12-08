@@ -28,7 +28,7 @@ map; the source is the detail.
   `vla-cli --text`.
 - `include/vla.h`, `src/vla_c_api.cpp` - the C ABI (`libvla`).
 - `src/serving/` - `vla-server` (ZeroMQ ROUTER + protobuf, action prediction on a
-  worker thread behind a latest-wins request queue), `vlm-server`
+  worker thread behind a latest-wins request queue; see [ASYNC.md](ASYNC.md)), `vlm-server`
   (chat), `vla-cli` (one-shot inference) and `vla-bench` (timing).
 - `src/kernels/bitvla/` - custom 1.58-bit ternary CUDA kernels for BitVLA.
 - `src/foldquant.h`, `src/kernels/foldquant/`, `src/cuda/` - FoldQuant INT8 linears

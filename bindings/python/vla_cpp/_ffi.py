@@ -28,6 +28,11 @@ PIXEL_F32_RGB_01 = 1
 TIMING_NONE = 0
 TIMING_PHASE = 1
 
+RTC_LINEAR = 0
+RTC_EXP = 1
+RTC_ONES = 2
+RTC_ZEROS = 3
+
 
 class Config(ctypes.Structure):
     _fields_ = [
@@ -86,6 +91,17 @@ class Inputs(ctypes.Structure):
         ("attention_mask", POINTER(c_int32)),
         ("attention_mask_n", c_int32),
         ("timing_detail", c_int32),
+    ]
+
+
+class Rtc(ctypes.Structure):
+    _fields_ = [
+        ("prev_chunk", POINTER(c_float)),
+        ("n_prev", c_int32),
+        ("inference_delay", c_int32),
+        ("execution_horizon", c_int32),
+        ("max_guidance_weight", c_float),
+        ("schedule", c_int32),
     ]
 
 
@@ -159,6 +175,13 @@ def load_library() -> ctypes.CDLL:
         lib.vla_encode_images.restype = c_int32
         lib.vla_encode_images.argtypes = [c_void_p, POINTER(Image), c_int32,
                                           POINTER(POINTER(c_float)), POINTER(c_int64)]
+
+    if hasattr(lib, "vla_predict_rtc"):
+        lib.vla_predict_rtc.restype = c_int32
+        lib.vla_predict_rtc.argtypes = [c_void_p, POINTER(Inputs), POINTER(Rtc),
+                                        POINTER(POINTER(c_float)), POINTER(c_int64)]
+        lib.vla_supports_rtc.restype = c_int32
+        lib.vla_supports_rtc.argtypes = [c_void_p]
 
     lib.vla_last_stats.restype = c_int32
     lib.vla_last_stats.argtypes = [c_void_p, POINTER(Stats)]

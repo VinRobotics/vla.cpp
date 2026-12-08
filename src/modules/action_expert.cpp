@@ -142,7 +142,7 @@ ggml_tensor * ActionExpert::decode(ggml_context * C, ggml_tensor * model_out) co
 
 ggml_tensor * ActionExpert::denoise(ggml_context * C, const DitHead & dit, const FlowTimes & times, bool interleave, int64_t every2,
                                     ggml_tensor * state, ggml_tensor * future, ggml_tensor * txt, ggml_tensor * img,
-                                    ggml_tensor * x0) const {
+                                    ggml_tensor * x0, const RtcIO * rtc) const {
     const int64_t n_layers = dit.cfg.layers, AD = x0->ne[0], AH = x0->ne[1];
     ggml_tensor * state_features = encode_state(C, state);
 
@@ -168,6 +168,8 @@ ggml_tensor * ActionExpert::denoise(ggml_context * C, const DitHead & dit, const
 
         ggml_tensor * pred = decode(C, dit.proj_out(C, hh, times.mod(C, s, n_layers)));
         ggml_tensor * vel  = ggml_cont(C, ggml_view_2d(C, pred, AD, AH, pred->nb[1], (size_t)(pred->ne[1]-AH)*pred->nb[1]));
+        if (rtc)   // t = s / steps; the clean chunk is x + (1 - t) v
+            vel = rtc_guide(C, *rtc, (int) s, actions, vel, (float) (1.0 - (double) s / (double) steps));
         actions = ggml_add(C, actions, ggml_scale(C, vel, dt));
     }
     return actions;

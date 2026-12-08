@@ -120,6 +120,42 @@ struct ImageView {
 };
 
 /**
+ * @brief How the RTC prefix weights fall off over the overlap with the previous
+ * chunk (LeRobot RTCAttentionSchedule).
+ */
+enum class RtcSchedule {
+    LINEAR, ///< 1 on the frozen rows, then linear down to 0 at the horizon (default).
+    EXP,    ///< As LINEAR, the ramp shaped by w * expm1(w) / (e - 1).
+    ONES,   ///< 1 up to the horizon, 0 after.
+    ZEROS,  ///< 1 on the frozen rows only.
+};
+
+/**
+ * @brief Real-Time Chunking guidance for one @ref predict call.
+ *
+ * Inpaints the new chunk onto the part of the previous one the robot has not
+ * executed yet (Black et al., 2025), as LeRobot's RTCProcessor does. Supported
+ * by the flow-matching heads: SmolVLA, pi0, pi0.5, GR00T N1.5 / N1.6 / N1.7,
+ * VLA-JEPA, MolmoAct2 and Evo1 (see @ref supports_rtc).
+ */
+struct RtcParams {
+    /// Unexecuted rows of the previous chunk, [n_prev, max_action_dim] row-major,
+    /// in the same units @ref predict returned them (so world units where
+    /// @ref Config::denormalized is set). Row 0 is the action due next.
+    const float* prev_chunk          = nullptr;
+    int          n_prev              = 0;    ///< Rows in @ref prev_chunk, at most n_suffix. 0 = no guidance.
+    /// Rows the robot will execute while this call runs; held fully to the
+    /// previous chunk.
+    int          inference_delay     = 0;
+    /// Rows past which the previous chunk has no pull; clamped to @ref n_prev.
+    /// <= 0 selects LeRobot's default of 10.
+    int          execution_horizon   = 10;
+    /// Cap on the guidance weight; <= 0 selects LeRobot's default of 10.
+    float        max_guidance_weight = 10.0f;
+    RtcSchedule  schedule            = RtcSchedule::LINEAR;
+};
+
+/**
  * @brief Inputs for one @ref predict call.
  *
  * All pointers are borrowed from the caller and must remain valid for the
@@ -151,6 +187,9 @@ struct Inputs {
     int              attention_mask_n = 0;     ///< Length of @ref attention_mask.
 
     TimingDetail     timing_detail    = TimingDetail::NONE;
+
+    /// Optional Real-Time Chunking guidance; null for none.
+    const RtcParams* rtc              = nullptr;
 };
 
 /**
@@ -202,6 +241,13 @@ const Config& model_config(const Model* m);
  *         row-major order (first @c real_action_dim columns valid).
  */
 std::vector<float> predict(Model* m, const Inputs& in);
+
+/**
+ * @brief Whether @ref predict honours @ref Inputs::rtc on this model.
+ *
+ * A request with a previous chunk fails on a model that does not.
+ */
+bool supports_rtc(const Model* m);
 
 /**
  * @brief Run only the vision tower; the output feeds @ref Inputs::precomputed_img_emb.

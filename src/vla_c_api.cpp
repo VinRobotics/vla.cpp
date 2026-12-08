@@ -119,6 +119,21 @@ int32_t vla_model_config(const vla_model * h, vla_config * out) {
 
 int32_t vla_predict(vla_model * h, const vla_inputs * in,
                     float ** out_actions, int64_t * out_n) {
+    return vla_predict_rtc(h, in, nullptr, out_actions, out_n);
+}
+
+int32_t vla_supports_rtc(const vla_model * h) {
+    if (!h || !h->m)
+        return 0;
+    try {
+        return vla::supports_rtc(h->m) ? 1 : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t vla_predict_rtc(vla_model * h, const vla_inputs * in, const vla_rtc * rtc,
+                        float ** out_actions, int64_t * out_n) {
     if (!h || !h->m || !in || !out_actions || !out_n)
         return VLA_ERR_ARG;
     *out_actions = nullptr;
@@ -128,6 +143,8 @@ int32_t vla_predict(vla_model * h, const vla_inputs * in,
     if (in->n_images > 0 && !in->images)
         return VLA_ERR_ARG;
     if (in->n_lang  > 0 && !in->lang_tokens)
+        return VLA_ERR_ARG;
+    if (rtc && (rtc->n_prev < 0 || (rtc->n_prev > 0 && !rtc->prev_chunk)))
         return VLA_ERR_ARG;
 
     try {
@@ -154,6 +171,22 @@ int32_t vla_predict(vla_model * h, const vla_inputs * in,
         ci.timing_detail       = in->timing_detail == VLA_TIMING_PHASE
                                      ? vla::TimingDetail::PHASE
                                      : vla::TimingDetail::NONE;
+        vla::RtcParams rp{};
+        if (rtc) {
+            rp.prev_chunk          = rtc->prev_chunk;
+            rp.n_prev              = rtc->n_prev;
+            rp.inference_delay     = rtc->inference_delay;
+            rp.execution_horizon   = rtc->execution_horizon;
+            rp.max_guidance_weight = rtc->max_guidance_weight;
+            switch (rtc->schedule) {
+                case VLA_RTC_LINEAR: rp.schedule = vla::RtcSchedule::LINEAR; break;
+                case VLA_RTC_EXP:    rp.schedule = vla::RtcSchedule::EXP;    break;
+                case VLA_RTC_ONES:   rp.schedule = vla::RtcSchedule::ONES;   break;
+                case VLA_RTC_ZEROS:  rp.schedule = vla::RtcSchedule::ZEROS;  break;
+                default:             return VLA_ERR_ARG;
+            }
+            ci.rtc = &rp;
+        }
 
         const std::vector<float> act = vla::predict(h->m, ci);
         if (act.empty())

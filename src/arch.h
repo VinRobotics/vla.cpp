@@ -106,6 +106,15 @@ public:
      */
     virtual std::vector<float> predict(const Inputs& in) = 0;
 
+    /// Whether @ref predict honours @ref Inputs::rtc (see src/rtc.h).
+    virtual bool supports_rtc() const { return false; }
+
+    /// Set by an RTC-capable arch once a request carried a previous chunk; from
+    /// then on its cached graph keeps the guidance ops (fed zeros when a request
+    /// has none, which leaves the velocity bit-identical), so an episode start
+    /// does not rebuild it.
+    bool rtc_graph = false;
+
     /**
      * @brief Run only the vision tower (and projector) on @p n_images views.
      *

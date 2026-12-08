@@ -45,6 +45,7 @@
 #include "modules/prompt.h"
 #include "modules/qwen3_lm.h"
 #include "options.h"
+#include "rtc.h"
 #include "scratch_ctx.h"
 
 #include "ggml-backend.h"
@@ -78,9 +79,9 @@ struct AeBlockW {
 
 struct MainKey {
     int64_t nv = -1, seq = -1;
-    bool    dump = false;
+    bool    dump = false, rtc = false;
     bool operator==(const MainKey & o) const {
-        return nv == o.nv && seq == o.seq && dump == o.dump;
+        return nv == o.nv && seq == o.seq && dump == o.dump && rtc == o.rtc;
     }
 };
 
@@ -89,6 +90,7 @@ struct MainIO {
     ggml_tensor *vzero = nullptr, *lzero = nullptr, *embeds = nullptr, *scatter = nullptr, *pos = nullptr;
     ggml_tensor *lm_mask = nullptr, *ctx_mask = nullptr, *ae_pos = nullptr, *x0 = nullptr, *dim_mask = nullptr;
     ggml_tensor *actions = nullptr;
+    RtcIO        rtc;
     std::vector<std::pair<std::string, ggml_tensor *>> dumps;
 };
 
@@ -144,6 +146,7 @@ struct Molmoact2ModelArch : public ModelArchBase {
     graph_cache<MainKey, MainIO> mg;
 
     std::vector<float> predict(const Inputs & in) override;
+    bool supports_rtc() const override { return true; }
 };
 
 namespace {
@@ -734,7 +737,24 @@ std::vector<float> Molmoact2ModelArch::predict(const Inputs & in) {
     std::vector<float> x0;
     init_noise(in, (size_t) (H * AD), x0);
 
-    const MainKey key{ nv, S, dump_dir != nullptr };
+    // The expert integrates t from 0 (noise) to 1. The previous chunk comes in
+    // the un-normalised units predict returns; invert the map at the end of
+    // predict (the range modes clip to [-1, 1] first, so the inverse is exact).
+    RtcPlan rtc;
+    const bool range_norm = norm_mode != "mean_std";
+    if (!rtc_plan("molmoact2", in.rtc, H, AD, action_dim, (int) num_steps, FlowDir::NOISE_AT_ZERO,
+                  [&](int64_t d, float u) {
+                      if (a_mask[(size_t) d] == 0.0f)
+                          return u;
+                      const float lo = a_lo[(size_t) d], hi = a_hi[(size_t) d];
+                      if (range_norm)
+                          return hi != lo ? 2.0f * (u - lo) / (hi - lo) - 1.0f : -1.0f;
+                      return hi != 0.0f ? (u - lo) / hi : 0.0f;
+                  }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
+    const MainKey key{ nv, S, dump_dir != nullptr, rtc_graph };
     const size_t nodes = 16384 + (size_t) num_steps * (size_t) (ae_layers * 96 + 64);
     const bool built = mg.ensure(backend, key, nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(nodes, false),
                                  [&](ggml_context * C, MainIO & o) -> ggml_cgraph * {
@@ -829,6 +849,8 @@ std::vector<float> Molmoact2ModelArch::predict(const Inputs & in) {
                                  0.0f, 1.0f, 0.0f, 0.0f);
         };
         ggml_tensor * traj = mask_dims ? ggml_mul(C, o.x0, o.dim_mask) : o.x0;
+        if (rtc_graph)
+            o.rtc = rtc_inputs(C, AD, H, (int) num_steps);
         const size_t es = sizeof(float);
         for (int64_t s = 0; s < num_steps; ++s) {
             ggml_tensor * xa = linear(C, act_in_w, act_in_b, traj);   // [D, H]
@@ -864,6 +886,8 @@ std::vector<float> Molmoact2ModelArch::predict(const Inputs & in) {
                 vel = ggml_mul(C, vel, o.dim_mask);
             if (s == 0)
                 keep_out("velocity0", vel);
+            if (rtc_graph)   // prev is zero in the padded columns, where traj and vel are too under mask_dims
+                vel = rtc_guide(C, o.rtc, (int) s, traj, vel, (float) (1.0 - (double) s / (double) num_steps));
             traj = ggml_add(C, traj, ggml_scale(C, vel, dt));
         }
         o.actions = traj;
@@ -894,6 +918,7 @@ std::vector<float> Molmoact2ModelArch::predict(const Inputs & in) {
     ggml_backend_tensor_set(o.ae_pos, ae_pos.data(), 0, ggml_nbytes(o.ae_pos));
     ggml_backend_tensor_set(o.x0, x0.data(), 0, ggml_nbytes(o.x0));
     ggml_backend_tensor_set(o.dim_mask, dim_mask.data(), 0, ggml_nbytes(o.dim_mask));
+    rtc_upload(o.rtc, rtc);
 
     ggml_cgraph * gf = mg.graph();
     graph_unique_names(gf);

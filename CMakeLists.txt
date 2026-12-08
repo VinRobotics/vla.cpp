@@ -237,6 +237,7 @@ add_library(vla_core ${VLA_CORE_LIB_TYPE}
     src/model.cpp
     src/loader.cpp
     src/options.cpp
+    src/rtc.cpp
     src/foldquant.cpp
     src/foldquant_ref.cpp
     src/modules/action_expert.cpp

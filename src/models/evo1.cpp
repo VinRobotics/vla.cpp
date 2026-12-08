@@ -16,6 +16,7 @@
 #include "loader.h"
 #include "options.h"
 #include "model.h"
+#include "rtc.h"
 
 #include "ggml.h"
 #include "ggml-cpu.h"
@@ -77,15 +78,16 @@ struct Evo1ModelArch : public ModelArchBase {
     scratch_ctx           vision_scratch;
 
     struct MainKey {
-        int64_t seq=-1, nsteps=-1;
+        int64_t seq=-1, nsteps=-1; bool rtc=false;
         bool operator==(const MainKey & o) const {
-            return seq==o.seq && nsteps==o.nsteps;
+            return seq==o.seq && nsteps==o.nsteps && rtc==o.rtc;
         }
     };
     struct MainIO {
         ggml_tensor *t_embeds=nullptr,*t_pos=nullptr,*t_lmmask=nullptr,*t_qmask=nullptr;
         ggml_tensor *t_state=nullptr,*t_x=nullptr,*t_amask=nullptr,*x_action=nullptr;
         ggml_tensor *t_dmask=nullptr;
+        RtcIO rtc;
         std::vector<int32_t> lm_ok;
     };
     graph_cache<MainKey, MainIO> main_graph;
@@ -132,6 +134,7 @@ struct Evo1ModelArch : public ModelArchBase {
     std::vector<float> state_min, state_max, action_min, action_max;
 
     std::vector<float> predict(const Inputs& in) override;
+    bool supports_rtc() const override { return true; }
 };
 
 namespace {
@@ -863,8 +866,19 @@ std::vector<float> Evo1ModelArch::predict(const Inputs& in) {
         }
     }
 
-    // LM + DiT graph depends only on the padded length and step count.
-    const MainKey mkey{ SEQ, num_steps };
+    // Evo1 integrates t from 0 (noise) to 1 and returns the min/max-unnormalised
+    // chunk; invert that map for the previous chunk.
+    RtcPlan rtc;
+    if (!rtc_plan("evo1", in.rtc, horizon, per_a, real_action_dim, (int) num_steps, FlowDir::NOISE_AT_ZERO,
+                  [&](int64_t c, float u) {
+                      const double span = (double) action_max[c]-(double) action_min[c]+(double) norm_eps_denom;
+                      return (float) (2.0*((double) u-(double) action_min[c])/span-1.0);
+                  }, rtc))
+        return {};
+    rtc_graph = rtc_graph || rtc.active;
+
+    // LM + DiT graph depends only on the padded length, step count and guidance.
+    const MainKey mkey{ SEQ, num_steps, rtc_graph };
     const size_t main_nodes = 32768 + (size_t) num_steps*64*(dit_layers+1);
     const bool built = main_graph.ensure(backend, mkey, main_nodes*ggml_tensor_overhead() + ggml_graph_overhead_custom(main_nodes, false),
                                          [&](ggml_context * C, MainIO & gio) -> ggml_cgraph * {
@@ -1049,11 +1063,16 @@ std::vector<float> Evo1ModelArch::predict(const Inputs& in) {
 
     const float dt = 1.0f/(float) num_steps;
     ggml_tensor * x_action = t_x;
+    if (rtc_graph)
+        gio.rtc = rtc_inputs(C, per_a, horizon, (int) num_steps);
     for (int64_t step=0; step<num_steps; ++step) {
         const int64_t time_index = (int64_t) ((double) step/(double) num_steps*1000.0);
         ggml_tensor * x_seq = ggml_reshape_2d(C, x_action, per_a, horizon);
         ggml_tensor * x_seq_masked = as_type(C, ggml_mul(C, x_seq, t_amask), at);
         ggml_tensor * v_t = denoise(x_seq_masked, time_index);
+        if (rtc_graph)   // the padded columns are masked out of the next step's input, so their guidance is inert
+            v_t = ggml_reshape_1d(C, rtc_guide(C, gio.rtc, (int) step, x_seq, ggml_reshape_2d(C, v_t, per_a, horizon),
+                                               (float) (1.0 - (double) step/(double) num_steps)), action_dim);
         x_action = ggml_add(C, x_action, ggml_scale(C, v_t, dt));
     }
     ggml_set_name(x_action, "x_final");
@@ -1099,6 +1118,7 @@ std::vector<float> Evo1ModelArch::predict(const Inputs& in) {
     }
     ggml_backend_tensor_set(t_state, state_norm.data(), 0, ggml_nbytes(t_state));
     ggml_backend_tensor_set(t_x, x_init.data(), 0, ggml_nbytes(t_x));
+    rtc_upload(gio.rtc, rtc);
 
     graph_unique_names(gf);
     const auto tc0 = std::chrono::steady_clock::now();
