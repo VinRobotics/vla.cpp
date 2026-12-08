@@ -13,6 +13,64 @@ executed. That takes two pieces:
   [Real-Time Chunking](#real-time-chunking) (RTC) makes the model continue the previous
   chunk. The flow-matching architectures support it; see the [support matrix](#support-matrix).
 
+## Running it
+
+An SO-101 arm driven by SmolVLA, with the model on a GPU host and the
+[LeRobot fork](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd)'s `lerobot-vla-cpp` on
+the machine wired to the arm.
+
+**Server** (GPU host). Nothing async-specific to set: the queue is `--queue latest` by default,
+and RTC is decided per request.
+
+```bash
+./build/vla-server smolvla-so101.gguf --bind "tcp://*:5555"
+# vla-server: bound to tcp://*:5555. ready.
+```
+
+**Client** (robot host). Install the fork and define `FOLLOWER_PORT`, `ARM_ID`, `CAMS` and
+`ROBOT` as its README's
+[wiring section](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd#wiring---paste-once-per-shell)
+shows (`pip install -e ".[impact,async,vla-cpp]"`; `--rtc` needs `vla-simd` at or after
+[khanhnd61-vr/lerobot#4](https://github.com/khanhnd61-vr/lerobot/pull/4)). Check the server
+first without moving the arm; this replays recorded frames and prints the round trip:
+
+```bash
+lerobot-vla-cpp --server_address=tcp://gpu-host:5555 --arch=smolvla \
+  --replay.repo_id=khanhnd61/so101-multi-task-clean --replay.steps=10
+```
+
+Async, without RTC: overlapping actions of the old and new chunk are blended.
+
+```bash
+lerobot-vla-cpp --mode=async --server_address=tcp://gpu-host:5555 --arch=smolvla "${ROBOT[@]}" \
+  --task="Put the tape into the box" --fps=30 --duration=60 \
+  --actions_per_chunk=50 --chunk_size_threshold=0.5 --aggregate_fn_name=weighted_average
+```
+
+Async with RTC: the plan still being executed goes with each request, and the new chunk
+replaces the old one where they overlap (`--aggregate_fn_name` defaults to `latest_only`).
+
+```bash
+lerobot-vla-cpp --mode=async --rtc=true --server_address=tcp://gpu-host:5555 --arch=smolvla "${ROBOT[@]}" \
+  --task="Put the tape into the box" --fps=30 --duration=60 \
+  --actions_per_chunk=50 --chunk_size_threshold=0.5
+```
+
+- **Sizing the queue:** the next observation goes out when `actions_per_chunk ×
+  chunk_size_threshold` actions are left (25 here), and they must outlast a round trip: at
+  ~107 ms and 30 fps that is 4 steps. A log line `action queue empty` means the threshold is
+  too low for the host.
+- **What the client logs:** one line per query with the round trip, the steps elapsed during it
+  and what the merge dropped, blended and appended. With RTC it ends in `rtc <rows> rows,
+  delay <d>`: the plan sent (the 25 queued actions plus the one just executed) and the rows held
+  to it, by default one plus the steps the slowest of the last 8 round trips lasted (5 at
+  ~107 ms).
+- **RTC knobs:** `--rtc_inference_delay` fixes the held rows instead; `--rtc_execution_horizon`,
+  `--rtc_max_guidance_weight` and `--rtc_schedule` set the [fields](#real-time-chunking) the
+  request carries (LeRobot's defaults otherwise).
+- **Other models:** π0 works as shown. π0.5 also needs `--stats_json`, and GR00T
+  `--stats_json` and `--embodiment`; see the fork's README.
+
 ## The server
 
 `vla-server`'s socket is a ZeroMQ ROUTER, and prediction runs on its own thread. A REQ
@@ -39,7 +97,7 @@ milliseconds even mid-prediction. The messages are in `src/serving/vla.proto`.
 
 | Client | Async mode | RTC |
 |---|---|---|
-| [`lerobot-vla-cpp`](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd#through-a-vlacpp-server) (SO-101, LeRobot fork) | `--mode=async` | not yet |
+| [`lerobot-vla-cpp`](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd#through-a-vlacpp-server) (SO-101, LeRobot fork) | `--mode=async` | `--rtc=true` |
 | `eval/client/run_ALOHA_client_direct.py` (ALOHA, ROS 2) | `--async-infer` | not yet |
 | LIBERO / SimplerEnv runners ([EVAL.md](EVAL.md)), RoboCasa (`eval/sim/robocasa`) | none: the simulator waits for each chunk, so there is no latency to hide | - |
 
@@ -47,8 +105,9 @@ milliseconds even mid-prediction. The messages are in `src/serving/vla.proto`.
 timestep-aligned action queue: the next observation goes out once the queue drains to
 `actions_per_chunk × chunk_size_threshold`, and when its chunk lands the steps that elapsed
 meanwhile are dropped, overlapping actions are blended with `--aggregate_fn_name`, and the
-rest are appended. One request is in flight at a time (REQ socket). The fork's README covers
-the flags and how to size the queue.
+rest are appended. One request is in flight at a time (REQ socket). With `--rtc=true` each
+request also carries the plan still being executed, and `--aggregate_fn_name` defaults to
+`latest_only`. The fork's README covers the flags and how to size the queue.
 
 **`run_ALOHA_client_direct.py --async-infer`** fetches chunk N+1 while chunk N executes,
 with the observation taken when the fetch is triggered. `--async-trigger-delay-ms` waits that
@@ -157,5 +216,6 @@ Metal, ROCm, OpenVINO CPU, Hexagon on Windows.
 - **GR00T N1.7** has its own RTC in Isaac-GR00T and LeRobot (the overlap is seeded with the old
   actions and the velocity is ramped). vla.cpp uses LeRobot's generic guidance for every GR00T
   version, so N1.7 does not match LeRobot's N1.7 adapter when RTC is on.
-- **No client sends RTC yet.** The fields are in the protocol and the C and Python APIs; the
-  LeRobot fork and the ALOHA node still run async without them.
+- **The ALOHA node does not send RTC yet**; `lerobot-vla-cpp --rtc=true` does. Replaying SO-101
+  data at 30 fps against SmolVLA on a 3060, RTC cut the largest joint step at a chunk hand-over
+  from 3.8 (blended) or 7.2 (unblended) to 1.7, against 1.4 inside a chunk.
