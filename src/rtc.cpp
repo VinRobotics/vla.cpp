@@ -138,6 +138,10 @@ RtcIO rtc_inputs(ggml_context * C, int64_t ad, int64_t chunk, int steps) {
     RtcIO io;
     io.prev = ggml_new_tensor_2d(C, GGML_TYPE_F32, ad, chunk);
     io.gw   = ggml_new_tensor_3d(C, GGML_TYPE_F32, ad, chunk, steps);
+    // Named: ggml-openvino keys parameters on names, and an unnamed leaf gets
+    // "leaf_<i>", which a persistent tensor may already carry from another graph.
+    ggml_set_name(io.prev, "rtc_prev");
+    ggml_set_name(io.gw, "rtc_gw");
     ggml_set_input(io.prev);
     ggml_set_input(io.gw);
     return io;
