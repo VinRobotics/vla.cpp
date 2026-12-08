@@ -15,6 +15,7 @@ engine only: no transport, no simulator, and no claim about task success.
 | Commit | `6b82699` (PR #88 head, branch `chore/llama-v1.0.0`) |
 | llama.cpp | `v1.0.0` |
 | Date | 2026-12-05 23:38 to 2026-12-06 00:16 (UTC+07) |
+| MolmoAct2, Cosmos3 Policy | 2026-12-07 19:46 to 20:32 (UTC+07) at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO files; same build |
 | Build | `-DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release` |
 | Runtime flags | defaults; the fastest flags per model are in the second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
@@ -43,6 +44,8 @@ the `libero_object` variant. Settings not listed are the defaults.
 | Octo-Small | `octo-small-libero-gguf` | 2 | 256 + 128 | 16 | 4 | 7 | DDPM diffusion | 20 |
 | TurboVLA | `turbovla-libero-gguf` | 2 | 256 | 16 | 12 | 7 | single-pass decoder | 1 |
 | ACT | `act-aloha-sim-transfer-cube-gguf` | 1 | 640 x 480 | - | 100 | 14 | transformer decoder | 1 |
+| MolmoAct2 | `molmoact2-libero-gguf` | 2 | 256 | 16 | 10 | 32 | flow matching (action expert) | 10 |
+| Cosmos3 Policy | `cosmos3-policy-libero-gguf` | 2 | 256 | 16 | 16 | 10 | video-action diffusion (UniPC) | 30 |
 
 - **Lang tokens** is the synthetic prompt length. VLA-JEPA adds its 32
   `<embodied>` tokens with `--extra-token 151697 --extra-count 32`.
@@ -54,6 +57,11 @@ the `libero_object` variant. Settings not listed are the defaults.
 - **ACT** is an ALOHA checkpoint (sim transfer cube,
   `ravediamond/act-aloha-sim-transfer-cube-gguf`): no language, a 14-dim
   bimanual state and action, run with `--images 1 --size 640 --height 480`.
+- **MolmoAct2** (`allenai/MolmoAct2-LIBERO`) runs its bf16 GGUF on two 256 px
+  views. Its action expert predicts a 10-step chunk of the 7 LIBERO dims, padded to 32.
+- **Cosmos3 Policy** runs its bf16 GGUF. It packs the two 256 px views into one
+  320 x 192 canvas and denoises 4 latent video frames together with a 16 x 10
+  action chunk (position delta, 6D rotation, gripper) over 30 UniPC steps.
 
 ## Latency and memory
 
@@ -75,6 +83,8 @@ vision stage separately.
 | π0.5 | 2 | 224 | 1142.0 | 1159.1 | 1153.0 | 1179.0 | 199.7 | 5933 |
 | π0 | 2 | 224 | 1142.3 | 1154.2 | 1153.8 | 1165.2 | 200.1 | 5518 |
 | OpenVLA-OFT | 1 | 224 | 1653.2 | 1679.0 | 1659.6 | 1731.6 | 179.7 | 15435 |
+| MolmoAct2 | 2 | 256 | 1879.6 | 1890.2 | 1891.1 | 1892.2 | 1.4 | 9026 |
+| Cosmos3 Policy | 2 | 256 | 9848.2 | 9869.2 | 9873.3 | 9879.7 | 115.8 | 7942 |
 
 ### Fastest configuration
 
@@ -109,6 +119,8 @@ to these rows.
 | π0.5 | *(defaults)* | 1142.0 | 1159.1 | 1153.0 | 1179.0 | 199.7 | 5933 | - |
 | π0 | *(defaults)* | 1142.3 | 1154.2 | 1153.8 | 1165.2 | 200.1 | 5518 | - |
 | OpenVLA-OFT | *(defaults)* | 1653.2 | 1679.0 | 1659.6 | 1731.6 | 179.7 | 15435 | - |
+| MolmoAct2 | *(defaults)* | 1879.6 | 1890.2 | 1891.1 | 1892.2 | 1.4 | 9026 | - |
+| Cosmos3 Policy | `--weight-dtype f16 --flash-attn` | 9435.5 | 9465.6 | 9467.5 | 9481.0 | 114.3 | 7944 | -4% |
 
 <details><summary>Screen means (ms) per flag set</summary>
 
@@ -127,6 +139,8 @@ to these rows.
 | π0.5 | 1147.5 | 1145.6 | 1146.1 | 1148.0 | 1148.6 | 1146.4 | 1126.5 | 1123.9 |
 | π0 | 1151.8 | 1135.1 | 1150.8 | 1130.5 | 1147.3 | 1134.0 | 1124.8 | 1110.0 |
 | OpenVLA-OFT | 1656.9 | 1657.9 | 1654.5 | 1652.4 | 1655.0 | 1653.5 | 1637.0 | 1640.4 |
+| MolmoAct2 | 1900.9 | 1822.7 | 1894.5 | 1821.9 | 1892.2 | 1819.4 | 1875.9 | 1808.6 |
+| Cosmos3 Policy | 9801.2 | 9632.3 | 9786.5 | 9644.8 | 9790.2 | 9622.8 | 9819.2 | 9503.1 |
 
 </details>
 
@@ -153,6 +167,8 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
 | π0.5 | 1156.9 | 17.6 | 21.1 | 20.33 | 17.2 | 0.4 | 1578 | 100 | Nominal |
 | π0 | 1169.1 | 16.9 | 20.9 | 19.81 | 16.5 | 0.4 | 1542 | 100 | Nominal |
 | OpenVLA-OFT | 1716.6 | 17.4 | 21.5 | 29.91 | 17.0 | 0.4 | 1473 | 100 | Nominal |
+| MolmoAct2 | 1934.6 | 16.8 | 20.7 | 32.45 | 16.5 | 0.3 | 1524 | 100 | Nominal |
+| Cosmos3 Policy | 9836.7 | 15.8 | 17.7 | 155.64 | 15.6 | 0.2 | 1499 | 100 | Nominal |
 
 ## Not run
 
@@ -161,6 +177,12 @@ Each model runs one more process at the defaults, sized to about 30 s of timed c
   ```text
   vla(bitvla): int2-packed GGUF requires a CUDA build (VLA_BITVLA_CUDA_KERNELS); use the bf16 GGUF for CPU.
   ```
+
+## Notes
+
+- **Cosmos3 Policy's actions are wrong on this machine, on Metal and on the
+  CPU alike.** Its row is a latency only. On 16 fixed inputs against the x86 CPU build with F32 weights, Cosmos3 Policy's actions match to within 2e-2 (max error over the 10 action dims) on every x86 host: CUDA, ROCm, SYCL, the three OpenVINO devices and the CPU. On every Arm host they are off by 0.2 to 0.4: the Apple M4 (Metal, and a build without Metal), the Jetson AGX Orin (CUDA and CPU), and the Snapdragon X (Hexagon NPU and Oryon CPU). Each host's backends agree with each other to about 1e-3, so the difference comes from host-side code, not from a backend. Part of it is known: the video noise is drawn with `std::normal_distribution`, whose algorithm is left to the C++ library, and libc++ (macOS) draws different numbers than libstdc++ (Linux). The Jetson draws the same noise as x86 and still differs, so there is a second cause, not yet found. MolmoAct2 matches the
+  reference to 2.8e-3 on Metal, as on CUDA.
 
 ## Reproducing
 

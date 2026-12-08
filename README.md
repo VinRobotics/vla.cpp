@@ -101,8 +101,8 @@ Use [ggml-compiler](https://github.com/khanhnd61-vr/ggml-compiler) and follow [t
 | [VLA-JEPA](https://hf.co/vrfai/vla-jepa-libero)                | Y | Y | Y | Y | Y | Y | Y |
 | [Octo-Small](https://hf.co/vrfai/octo-small-libero-gguf)       | Y | Y | Y | Y | Y | - | Y |
 | [TurboVLA](https://hf.co/vrfai/turbovla-libero-gguf)           | Y | Y | Y | Y | Y | Y | Y |
-| [MolmoAct2](https://hf.co/vrfai/molmoact2-libero-gguf)        | ~ | ~ | - | - | ~ | - | - |
-| [Cosmos3 Policy](https://hf.co/vrfai/cosmos3-policy-libero-gguf)   | ~ | ~ | - | - | - | - | - |
+| [MolmoAct2](https://hf.co/vrfai/molmoact2-libero-gguf)        | Y | Y | Y | Y | Y | Y | - |
+| [Cosmos3 Policy](https://hf.co/vrfai/cosmos3-policy-libero-gguf)   | ~ | Y | Y | Y | ~ | Y | Y |
 
 Legend: `Y` = supported (released and benchmarked), `~` = in progress, `-` = planned.
 
