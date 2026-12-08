@@ -60,58 +60,11 @@ vla-server: bound to tcp://*:5555. ready.
 Use `--bind` to change the address and port. Stop the server with `Ctrl-C`.
 `vla-server` also takes `-hf user/repo[:file.gguf|:tag]` in place of a checkpoint path.
 
-### Asynchronous clients
-
-The socket is a ZeroMQ ROUTER, and prediction runs on its own thread. A REQ
-client sees what it always did: one request, one reply. A DEALER client can
-keep several requests in flight, and the server keeps receiving while the model
-runs, so a robot's control loop never has to wait for a prediction to send the
-next observation. Replies carry the request's `request_id`, which is how a
-client matches a chunk to the observation it came from.
-
-`--queue` says what happens to requests that arrive while a prediction is
-running:
-
-- `latest` (default): one pending request per client. A newer request from the
-  same client replaces the pending one, which is answered at once with
-  `error="superseded"`. The model therefore always works on the freshest
-  observation each robot has sent, and several robots sharing one server are
-  served in turn.
-- `fifo`: every request is served in arrival order, for benchmarks that want
-  throughput rather than freshness.
-
-`latency_ms_queue` in the reply is how long the request waited for the predict
-thread. A malformed request is rejected on the socket thread, so an error comes
-back within milliseconds even mid-prediction.
-
-Clients: the LIBERO and SimplerEnv runners in [EVAL.md](EVAL.md), and the
-real-robot client in the README's
-[Rollout on a real robot](../README.md#rollout-on-a-real-robot).
-
-### Real-Time Chunking
-
-SmolVLA, π0, π0.5, GR00T N1.5 / N1.6 / N1.7, VLA-JEPA, MolmoAct2 and Evo1 accept Real-Time Chunking
-guidance ([Black et al., 2025](https://www.physicalintelligence.company/research/real_time_chunking)),
-computed as LeRobot's `RTCProcessor` computes it. An asynchronous client that keeps executing the
-previous chunk while the next one is predicted sends the rows it has not executed yet in
-`PredictRequest.rtc`:
-
-| field | meaning |
-|---|---|
-| `prev_chunk` | the unexecuted rows, `n_prev * action_dim` floats, in the units the previous reply's `action_chunk` carried; row 0 is the action due next |
-| `inference_delay` | rows the robot executes while this request runs; those rows of the new chunk are held to `prev_chunk` |
-| `execution_horizon` | rows past which `prev_chunk` has no pull (0 selects 10; clamped to `n_prev`) |
-| `max_guidance_weight` | cap on the guidance weight (0 selects 10) |
-| `schedule` | how the pull fades between the two: `LINEAR` (default), `EXP`, `ONES`, `ZEROS` |
-
-The guidance adds a few elementwise ops to each denoising step, inside the cached graph. Once a
-request has carried `prev_chunk`, the model keeps the guided graph and feeds it zeros on requests
-without one, so the first request of an episode does not rebuild the graph. That output is
-bit-identical to an unguided one on CPU and CUDA; Hexagon (qf32 arithmetic) and OpenVINO (which compiles
-the guided graph separately) round it on their own, within 1e-7 and 4e-4 of it on the checkpoints we
-tried. Other architectures answer a request with `prev_chunk` with an
-error. The same guidance is `vla::Inputs::rtc` in C++, `vla_predict_rtc` in C and
-`Model.predict(..., rtc=vla_cpp.Rtc(...))` in Python.
+The socket is a ZeroMQ ROUTER with prediction on its own thread, so a client can keep
+requests in flight; `--queue latest|fifo` decides what happens to requests that arrive
+mid-prediction. [ASYNC.md](ASYNC.md) covers asynchronous clients and Real-Time Chunking.
+Clients: the LIBERO and SimplerEnv runners in [EVAL.md](EVAL.md), and the real-robot client in
+the README's [Rollout on a real robot](../README.md#rollout-on-a-real-robot).
 
 ## Runtime flags
 

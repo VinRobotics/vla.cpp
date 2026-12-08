@@ -120,7 +120,8 @@ on a GPU host; on a desktop CPU the action queue stalls:
 ```
 
 Installing, wiring and running the client are in the fork's
-[rollout guide](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd#through-a-vlacpp-server).
+[rollout guide](https://github.com/khanhnd61-vr/lerobot/tree/vla-simd#through-a-vlacpp-server);
+running it asynchronously, and Real-Time Chunking, in [docs/ASYNC.md](docs/ASYNC.md).
 
 ---
 
@@ -140,6 +141,7 @@ Installing, wiring and running the client are in the fork's
 |---|---|
 | [docs/PREBUILT.md](docs/PREBUILT.md) | Release tarballs: layout, glibc and CUDA runtime requirements, macOS and Windows notes |
 | [docs/USAGE.md](docs/USAGE.md) | `vla-cli`, `vla-server`, `vla-bench`: prompt tokenization, `-hf` tags, runtime flags, environment variables |
+| [docs/ASYNC.md](docs/ASYNC.md) | Asynchronous inference: the server's request queue, async clients, Real-Time Chunking, support matrix |
 | [docs/EVAL.md](docs/EVAL.md) | Installing LIBERO and SimplerEnv, running the eval clients against `vla-server` |
 | [docs/MODELS.md](docs/MODELS.md) | Converting safetensors checkpoints to GGUF, quantizing to Q8_0/Q4_0 |
 | [docs/QUANTIZATION.md](docs/QUANTIZATION.md) | FoldQuant W8A8 / W4A4: the GGUF contract, the integer arithmetic, converting a FoldQuantVLA quantized model |

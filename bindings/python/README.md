@@ -50,7 +50,7 @@ Fedora and RHEL.
 |---|---|
 | `load(ckpt_path, mmproj_path=None, config_path=None)` | every arch ignores `mmproj_path`; the `runtime` block of `config_path` sets the precision options |
 | `Model.predict(images, tokens, state=None, noise=None, ...)` | `images` is one HWC array or a sequence |
-| `Model.predict(..., rtc=Rtc(prev_chunk, inference_delay))` | Real-Time Chunking guidance toward the previous chunk's unexecuted rows, where `Model.supports_rtc` (SmolVLA, π0, π0.5, GR00T, VLA-JEPA, MolmoAct2, Evo1); see [USAGE.md](../../docs/USAGE.md#real-time-chunking) |
+| `Model.predict(..., rtc=Rtc(prev_chunk, inference_delay))` | Real-Time Chunking guidance toward the previous chunk's unexecuted rows, where `Model.supports_rtc`; see [ASYNC.md](../../docs/ASYNC.md#real-time-chunking) |
 | `Model.config` | resolved hyper-parameters |
 | `Model.last_stats()` | per-phase timings, needs `timing=TIMING_PHASE` |
 | `Model.close()` | or use as a context manager |
