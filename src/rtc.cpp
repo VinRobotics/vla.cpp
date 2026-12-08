@@ -155,8 +155,10 @@ void rtc_upload(const RtcIO & io, const RtcPlan & plan) {
     if (!io.prev)
         return;
     if (!plan.active) {
-        ggml_backend_tensor_memset(io.prev, 0, 0, ggml_nbytes(io.prev));
-        ggml_backend_tensor_memset(io.gw,   0, 0, ggml_nbytes(io.gw));
+        // Not ggml_backend_tensor_memset: Hexagon buffers do not implement it.
+        const std::vector<uint8_t> zeros(std::max(ggml_nbytes(io.prev), ggml_nbytes(io.gw)), 0);
+        ggml_backend_tensor_set(io.prev, zeros.data(), 0, ggml_nbytes(io.prev));
+        ggml_backend_tensor_set(io.gw,   zeros.data(), 0, ggml_nbytes(io.gw));
         return;
     }
     GGML_ASSERT(plan.prev.size() * sizeof(float) == ggml_nbytes(io.prev));
