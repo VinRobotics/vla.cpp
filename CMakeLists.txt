@@ -702,6 +702,12 @@ foreach(tgt IN LISTS VLA_FIRST_PARTY_TARGETS)
     target_compile_options(${tgt} PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra $<$<BOOL:${VLA_WERROR}>:-Werror>>)
 endforeach()
+# protoc's output is not ours to fix: GCC 13 with ASan flags the memcpy over
+# adjacent fields in RtcGuidance's copy constructor (-Wstringop-overflow).
+if(VLA_BUILD_SERVER AND NOT MSVC)
+    set_source_files_properties(${VLA_PROTO_GEN_DIR}/vla.pb.cc ${VLM_PROTO_GEN_DIR}/vlm.pb.cc
+                                PROPERTIES COMPILE_OPTIONS -Wno-error)
+endif()
 
 # llama.cpp sends its DLLs to <build>/bin, and Windows has no rpath: a binary
 # finds a DLL beside itself or on PATH. Put ours next to them.
