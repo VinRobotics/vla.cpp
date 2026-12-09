@@ -107,11 +107,11 @@ exec setpriv --reuid="${UID_GID%:*}" --regid="${UID_GID#*:}" --clear-groups \
 rm -rf "$PKG"
 mkdir -p "$PKG/bin" "$PKG/lib"
 BINS=(vla-cli vla-bench tests/vla_predict_check)
-if ((SERVER)); then BINS+=(vla-server); fi
+if ((SERVER)); then BINS+=(vla-server vlm-server); fi
 for t in "${BINS[@]}"; do
     if [[ -f "$B/$t" ]]; then cp "$B/$t" "$PKG/bin/"; fi
 done
-cp -a "$B"/libvla_core.so* "$B"/bin/lib*.so* "$PKG/lib/"
+cp -a "$B"/lib*.so* "$B"/bin/lib*.so* "$PKG/lib/"
 for v in 73 75 79 81; do
     skel="$B/_deps/llama-build/ggml/src/ggml-hexagon/htp-v$v-prefix/src/htp-v$v-build/libggml-htp-v$v.so"
     if [[ -n "${HTP_SKEL_POST:-}" ]]; then

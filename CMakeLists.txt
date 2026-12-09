@@ -142,6 +142,21 @@ if(GGML_OPENVINO)
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
 endif()
 
+# oneAPI's Unified Runtime adapters, which libur_loader dlopens, need libumf but
+# look for it only in $ORIGIN/../lib. With the oneAPI runtime copied next to the
+# binaries (a flat directory, as the release tarballs ship it) no adapter loads
+# and ggml-sycl quietly finds no device. ggml-sycl therefore loads libumf itself,
+# and the adapters then find it already in the process.
+if(GGML_SYCL AND UNIX AND NOT APPLE)
+    find_library(VLA_SYCL_UMF_LIBRARY NAMES umf HINTS ENV UMF_ROOT PATH_SUFFIXES lib)
+    if(VLA_SYCL_UMF_LIBRARY)
+        target_link_libraries(ggml-sycl PRIVATE
+            "-Wl,--push-state,--no-as-needed" ${VLA_SYCL_UMF_LIBRARY} "-Wl,--pop-state")
+    else()
+        message(STATUS "vla: libumf not found; a SYCL build moved off its oneAPI install may see no device")
+    endif()
+endif()
+
 # Drop the whole fetched tree from the default build: llama.cpp's ~20 tool
 # binaries and their impl libraries are dead weight here. What we link (llama,
 # ggml, mtmd, llama-common) is still built, pulled in as a dependency. Walking
@@ -680,8 +695,13 @@ install(FILES LICENSE.md ${llama_SOURCE_DIR}/licenses/LICENSE-jsonhpp
 install(FILES ${llama_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR}
     RENAME LICENSE.llama.cpp COMPONENT libvla)
 install(TARGETS vla_core vla-cli vla-bench)
+# ggml-compiler links its runtime into vla_core (static with an external ggml);
+# only a runtime built shared on request is a library of its own to install.
 if(VLA_COMPILED)
-    install(TARGETS ggml_compiler_rt)
+    get_target_property(_vla_compiler_rt_type ggml_compiler_rt TYPE)
+    if(_vla_compiler_rt_type STREQUAL "SHARED_LIBRARY")
+        install(TARGETS ggml_compiler_rt)
+    endif()
 endif()
 install(FILES scripts/tokenize_prompt.py DESTINATION ${CMAKE_INSTALL_DATADIR}/vla)
 if(VLA_BUILD_SERVER)

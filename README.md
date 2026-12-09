@@ -23,7 +23,8 @@ backend.
 ### Prebuilt binaries
 
 Each [release](https://github.com/VinRobotics/vla.cpp/releases) ships tarballs
-for Linux x86-64 and aarch64 (CPU and CUDA) and macOS arm64 (Metal):
+for Linux x86-64 (CPU, CUDA, ROCm, SYCL, OpenVINO), Linux aarch64 (CPU, CUDA,
+Hexagon), macOS arm64 (Metal), and zips for Windows on Snapdragon X (NPU or GPU):
 
 ```bash
 TAG=<release tag>
@@ -102,7 +103,7 @@ A model not listed here runs without a vla.cpp change: compile it with [ggml-com
 | [Octo-Small](https://hf.co/vrfai/octo-small-libero-gguf)       | Y | Y | Y | Y | Y | - | Y |
 | [TurboVLA](https://hf.co/vrfai/turbovla-libero-gguf)           | Y | Y | Y | Y | Y | Y | Y |
 | [MolmoAct2](https://hf.co/vrfai/molmoact2-libero-gguf)        | Y | Y | Y | Y | Y | Y | - |
-| [Cosmos3 Policy](https://hf.co/vrfai/cosmos3-policy-libero-gguf)   | ~ | Y | Y | Y | ~ | Y | Y |
+| [Cosmos3 Policy](https://hf.co/vrfai/cosmos3-policy-libero-gguf)   | Y | Y | Y | Y | ~ | Y | Y |
 
 Legend: `Y` = supported (released and benchmarked), `~` = in progress, `-` = planned.
 
@@ -139,7 +140,7 @@ running it asynchronously, and Real-Time Chunking, in [docs/ASYNC.md](docs/ASYNC
 
 | Doc | Content |
 |---|---|
-| [docs/PREBUILT.md](docs/PREBUILT.md) | Release tarballs: layout, glibc and CUDA runtime requirements, macOS and Windows notes |
+| [docs/PREBUILT.md](docs/PREBUILT.md) | Release tarballs and zips: layout, per-platform runtime requirements, Windows NPU setup |
 | [docs/USAGE.md](docs/USAGE.md) | `vla-cli`, `vla-server`, `vla-bench`: prompt tokenization, `-hf` tags, runtime flags, environment variables |
 | [docs/ASYNC.md](docs/ASYNC.md) | Asynchronous inference: the server's request queue, async clients, Real-Time Chunking, support matrix |
 | [docs/EVAL.md](docs/EVAL.md) | Installing LIBERO and SimplerEnv, running the eval clients against `vla-server` |
