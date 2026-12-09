@@ -218,6 +218,9 @@ int main(int argc, char ** argv) {
                     label.c_str(), lo, mean, p50, p90, vision, n_images, side, height, n_tokens, reps);
     }
 
+    // On Windows with the OpenCL backend the process ends during teardown after
+    // main returns, before the C runtime flushes stdout; flush the results now.
+    std::fflush(stdout);
     vla::model_free(m);
     return 0;
 }
