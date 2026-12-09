@@ -185,6 +185,8 @@ class Model:
 
         images: one HWC array, or a sequence of them for multi-view. uint8 RGB by
         default; pass pixel_format=PIXEL_F32_RGB_01 for float RGB in [0, 1].
+        tokens: instruction token ids; empty (or None) for a model that takes no
+        instruction, such as ACT.
         img_emb: optional output of encode_images (then images may be None, and
         n_img_views must give the number of views it holds).
         rtc: optional Real-Time Chunking guidance (see Rtc and supports_rtc).
@@ -198,10 +200,16 @@ class Model:
         else:
             views, img_array, keep = self._pack_images(images, pixel_format)
 
-        tok = list(tokens)
-        if not tok:
-            raise ValueError("tokens must not be empty")
-        tok_buf = (c_int32 * len(tok))(*[int(t) for t in tok])
+        # As vla-server checks: a model without an instruction (ACT, a compiled
+        # program with no language input) takes none, every other one 1..n_lang.
+        tok = list(tokens) if tokens is not None else []
+        n_lang = int(self.config.n_lang)
+        if n_lang == 0:
+            if tok:
+                raise ValueError("this model takes no language tokens")
+        elif not 1 <= len(tok) <= n_lang:
+            raise ValueError(f"tokens length {len(tok)} out of range [1, {n_lang}]")
+        tok_buf = (c_int32 * len(tok))(*[int(t) for t in tok]) if tok else None
 
         state_ptr, state_keep = _as_f32_array(
             state if state is not None else [0.0] * int(self.config.max_state_dim),

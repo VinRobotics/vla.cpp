@@ -4,216 +4,59 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09
+
+vla.cpp now runs 15 VLA architectures and LeRobot's ACT on CPU, CUDA, ROCm, SYCL, Metal, OpenVINO and
+Hexagon, and serves policies compiled by ggml-compiler without new engine code.
+
 ### Added
 
-- **Real-Time Chunking** for the flow-matching heads: SmolVLA, π0, π0.5, GR00T N1.5 / N1.6 / N1.7, VLA-JEPA, MolmoAct2 and Evo1.
-  A request can carry the unexecuted rows of the previous chunk (`vla::Inputs::rtc`, `vla_predict_rtc`,
-  `PredictRequest.rtc`, `Model.predict(..., rtc=...)`); each Euler step then pulls the new chunk toward
-  them as LeRobot's `RTCProcessor` does (prefix schedules LINEAR / EXP / ONES / ZEROS, clipped guidance
-  weight), as three elementwise ops in the cached graph. A model that never gets a previous chunk computes
-  exactly what it did before. Once it has, requests without one run the guided graph with zero guidance:
-  bit-identical on CPU and CUDA, within 1e-7 on Hexagon and 4e-4 on OpenVINO GPU, which round or compile
-  that graph on their own. `src/rtc.{h,cpp}`, `tests/test_rtc.cpp`.
-- **New model: MolmoAct2** (`allenai/MolmoAct2-LIBERO`: SigLIP-so400m at 378 px with 2x2 attention
-  pooling, a 36-layer Qwen3-style LM, and a 36-block flow-matching expert that cross-attends to each LM
-  layer's keys and values; 10 Euler steps). `src/models/molmoact2.cpp` follows the checkpoint's
-  `modeling_molmoact2.py` (`predict_action`, continuous actions); `Qwen3LM::block` can now hand back a
-  layer's K/V. `scripts/convert_molmoact2_to_gguf.py` streams the 22 GB fp32 checkpoint into a 9.6 GB
-  bf16 GGUF with one norm tag's statistics baked in. The robot state is part of the prompt, so the client
-  builds it (`eval/client/molmoact2_prompt.py`): preset `molmoact2`, `scripts/tokenize_prompt.py --arch
-  molmoact2` for `vla-cli --text`, and `eval/run_libero.sh -m molmoact2`. On the checkpoint's sample,
-  f32 weights match the reference run with bf16-rounded weights to
-  7.7e-6 on the action chunk; the bf16 weights are 1.7e-3 (CPU), 1.4e-3 (CUDA, RTX 3060, 446 ms) and 5.6e-4
-  (Metal, M4, 1.9 s) from the fp32 reference. Fastest flags: `--weight-dtype f16 --flash-attn`, 328 ms on the
-  RTX 3060 at 9.2e-4 (`--weight-dtype f16` alone: 381 ms, 5.2e-4). GGUF: `vrfai/molmoact2-libero-gguf`. A LIBERO
-  smoke run (task 0 of each suite, 3 episodes each, 10-action chunks) succeeds 12/12; no full sweep yet.
-- **New model: Cosmos3 Policy** (`lerobot/Cosmos3-Edge-Policy-LIBERO`, a world-action model: a 28-layer
-  Mixture-of-Transformers denoises 4 latent video frames and a 16-step action chunk together, 30 UniPC
-  steps). `src/models/cosmos3_policy.cpp` follows lerobot's `policies/cosmos3`: the Wan2.2 VAE encoder and the
-  two-stream backbone as ggml graphs, the UniPC solver on the host, the canvas, the prompt (JSON caption, chat
-  template, byte-level BPE from the GGUF) and the rot6d decode for `vla-cli --text ... --libero`.
-  `scripts/convert_cosmos3_policy_to_gguf.py` converts the checkpoint. Agrees with lerobot's policy in bf16 to
-  2e-3 to 2e-2 on the action chunk; the client preset `cosmos3_policy` and `eval/run_libero.sh -m cosmos3_policy`
-  serve it. CPU and CUDA only.
-- **Models compiled by ggml-compiler.** A GGUF written by `ggml-compiler
-  compile` that carries a `vla` serving manifest loads as the `compiled` arch
-  and serves through `vla-server`, `vla-cli`, `vla-bench` and `libvla` with no
-  model-specific code: the manifest names each program input's role (camera,
-  instruction, state, noise) and preprocessing, and the actions output with its
-  statistics. ggml-compiler's runtime is built in-tree against vla.cpp's own
-  ggml (`VLA_COMPILED`, default ON), so compiled models run on every backend
-  vla.cpp builds. First version: fixed shapes, one entry point, token ids from
-  the client. [docs/COMPILED.md](docs/COMPILED.md).
-- **Hexagon NPU on the Qualcomm Dragonwing IQ-10 (Linux).**
-  `scripts/build_linux_hexagon.sh` cross-builds vla.cpp with `GGML_HEXAGON=ON`
-  in Qualcomm's toolchain container, `vla-server` included. On the IQ-10 (v81,
-  llama.cpp `b11223`) SmolVLA, π0, π0.5, Evo-1, GR00T N1.5 / N1.6 / N1.7,
-  VLA-JEPA, VLA-Adapter, OpenVLA-OFT, Octo-Small and TurboVLA run within 2.9e-3
-  of the CPU build on fixed inputs and serve through `eval/client`. These run
-  on the CPU: concats the NPU refuses on buffers above 4 GB of DSP address
-  space; copies that read a weight (also answered `NO_SUPPORT`; VLA-Adapter);
-  matmuls of a 2D weight against a batch, which it computes wrong; and repeats,
-  which can read stale cache lines, or are answered `NO_SUPPORT` when they read
-  a weight (TurboVLA). GR00T N1.7's LM leaves flash attention (F16 scores on the
-  HMX) unless `--flash-attn` is given. Three matmuls that the HMX does not take move onto it: SigLIP's
-  4304-wide MLP is zero-padded to 4320 at load, π0.5's SigLIP takes flash
-  attention, and Evo-1's LM attention takes F16 K/V. GR00T N1.5, N1.6, π0.5 and
-  Evo-1 run 27-40% faster, within the bar on fixed inputs. π0.5's VLM and action
-  expert take flash attention too, and the experts' KV concats run as row copies
-  that stay on the NPU (π0, π0.5, SmolVLA). VLA-Adapter's and OpenVLA-OFT's
-  DINOv2 + SigLIP towers take the same padding and flash attention, `linear()`
-  multiplies a batch of activations as one matrix of rows, and large transposing
-  copies run on the CPU: OpenVLA-OFT, VLA-Adapter and TurboVLA run 51-57%
-  faster, Evo-1 and SmolVLA 8-10%. VLA-JEPA's LM leaves flash attention unless
-  `--flash-attn` is given, which brings it within the bar on a served LIBERO
-  observation at 13% more latency. VLA-Adapter's LM and action head and Octo's
-  block transformer pad their softmax rows to a multiple of 32, and
-  VLA-Adapter's and OpenVLA-OFT's DINOv2 build GELU (erf) from ops the NPU runs:
-  VLA-Adapter 17% faster, Octo 4%. ACT runs within 6.1e-4 of the CPU F32
-  reference (1.0e-3 served): pads that read a weight, also answered
-  `NO_SUPPORT`, run on the CPU, and its ResNet's im2col matrices are
-  zero-padded to a multiple of 32 so the convs' matmuls take the HMX (152.9 ms,
-  170.8 ms on the CPU). Explicit attention takes F16 K/V with its head dim and
-  keys zero-padded to a multiple of 32, the padding masked out, so both matmuls
-  run on the HMX: OpenVLA-OFT's LM, Octo's block transformer, Evo-1's DiT
-  cross-attention and GR00T's DiT (OpenVLA-OFT 35% faster, Evo-1 29%, Octo
-  29%, GR00T N1.5 11%); VLA-Adapter's LM only for V. Fidelity is measured
-  against a CPU-only build of the same commit. GR00T N1.6 keeps its SigLIP2
-  tower in F32 weights and its first three blocks' matmuls on the CPU, which
-  brings it within the bar on a served LIBERO observation (8.9e-4, 7% slower);
-  GR00T N1.5 stays above it there, as the CPU is at F16. See
-  `docs/backend/hexagon.md` for the build, the skel install and the numbers.
-- **Q8_0 files for the Hexagon NPU.** `scripts/quantize_gguf.py` gains
-  `--pad-m32` (zero-pads FFN widths that are not a multiple of 32, which the HMX
-  needs for a packed weight), `--dit` (also packs the DiT's weight matrices
-  except adaLN and the time embedding) and `--keep-float REGEX` (leaves the
-  matching weights float). `docs/benchmark/qualcomm-iq10.md` reports latency,
-  memory and fidelity on the IQ-10 for each Q8_0 configuration of the 13 models,
-  checked on fixed inputs and five served observations, and the configuration
-  per model that passes all checks: π0, π0.5, Octo-Small, ACT, TurboVLA and
-  Evo-1 have one; the other seven stay at F16.
-  `scripts/quantize_gguf.py --type-for REGEX=TYPE` packs matching weights as
-  another type, so one file can mix Q8_0, Q4_0 and float weights. On the IQ-10,
-  π0's Q8_0 configuration with 123 weights moved to Q4_0 passes all checks with
-  23% less system RAM than that configuration, under half of F16's; Octo-Small
-  and TurboVLA have no weight group that does.
-- **ROCm/HIP backend for VLA inference.** `-DGGML_HIP=ON` selects ggml's HIP
-  backend without compiling vla.cpp's CUDA-only kernels. On Linux `gfx1200`
-  (Radeon RX 9060 XT) with ROCm 7.14 and llama.cpp `b11223`, every arch except
-  BitVLA (int2, CUDA only) runs and is benchmarked in
-  `docs/benchmark/rx-9060-xt.md`, and all but OpenVLA-OFT were checked against
-  the CPU build on fixed inputs; SmolVLA and π0.5 were also checked on
-  `gfx1151`. SmolVLA takes the same F32 LM weights and F16
-  cross-attention K/V on HIP as on CUDA. See `docs/backend/rocm.md` for the
-  measured numerical differences, build commands and current limits.
-- **New model: ACT** (LeRobot `policies/act`). `scripts/convert_act_to_gguf.py`
-  converts a LeRobot `pretrained_model` directory, folding the ResNet's frozen
-  batch norms and dropping the training-only VAE encoder. No language input, so
-  `vla-server` and `vla-cli` accept requests without tokens for it. The ResNet
-  runs at the cameras' own size, all views in one batch; on CUDA (Turing and
-  newer) it is ggml's direct convolution on F16 kernels, unless
-  `--weight-dtype f32` is given. `vla-bench --height` and `VLA_IMG_H` in
-  `vla_predict_check` give non-square inputs.
-- **FoldQuant W8A8 / W4A4 inference** for GR00T N1.5 / N1.6 / N1.7 and π0.5. A
-  FoldQuant GGUF carries the language backbone and the action
-  module as INT8 or INT4 codes with per-row scales in a block-Hadamard,
-  SmoothQuant-folded frame; activations are quantized per token and the
-  projections run as integer GEMMs (`src/kernels/foldquant/` on CUDA,
-  `src/sycl/vla_sycl_foldquant.cpp` on SYCL with oneDNN's int8 matmul, both
-  bit-identical to the reference in `src/foldquant_ref.cpp` that the CPU runs;
-  OpenVINO ops on the OpenVINO CPU and GPU plugins with INT8/INT4 weight
-  constants). On every other backend
-  (Metal, Hexagon, OpenCL, the OpenVINO NPU) the sites are read back as
-  float weights with FoldQuant's rounding and run the stock float path;
-  `VLA_FQ_DEQUANT=1` does the same on CUDA or CPU. The format and arithmetic are
-  in `docs/QUANTIZATION.md`.
-- `scripts/convert_quantized_model_to_gguf.py` converts a FoldQuantVLA quantized
-  model (its quantized checkpoint or its earlier fake-quant state) to a FoldQuant
-  GGUF with no calibration and nothing re-rounded; `--check-onnx` byte-compares
-  every site against the TensorRT plugin graphs. The family converters expose
-  `convert(ckpt, out, writer_factory=...)` for it.
-- **Every OpenVINO arch on the Intel NPU.** On the NPU, NPUW is off for
-  vla.cpp's graphs and RMSNorm can no longer overflow f16; on every plugin,
-  `ggml_conv_2d`'s 2D im2col chain folds into one Convolution.
-  `GGML_OPENVINO_NPU_PROPS` passes NPU compile properties such as
-  `NPU_TURBO=YES`, and `vla-bench --gap-ms` idles between timed calls to show the
-  NPU's clock drop. On a Core Ultra X7 358H all eleven OpenVINO archs now compile
-  and run on the AI Boost NPU, where six failed before, and SmolVLA goes from
-  1,679 to 165 ms. Per-arch error is in `docs/backend/ov.md`; π0 is still wrong
-  on the NPU.
-- **Fused graphs on SYCL.** SmolVLA, VLA-Adapter and GR00T N1.5 / N1.6 run as
-  fused nodes by default, Evo-1 with `--act-dtype bf16` (now also on SYCL), and
-  GR00T N1.7 behind `VLA_GR00T_N17_FUSE=1`. Flash attention on oneDNN's SDPA is
-  the SYCL default for SmolVLA, Evo-1, π0, π0.5 and TurboVLA, and TurboVLA keeps
-  F16 weights there. On an Arc B390 that takes SmolVLA from 228 to 62 ms,
-  VLA-Adapter from 145 to 63 ms, GR00T N1.5 and N1.6 by 1.5-1.7x and TurboVLA by
-  1.8x; Evo-1 runs in 144 ms with bf16 activations. The fused graphs move actions
-  1.45-2.8x further from the CPU at F32 than the per-op graph; each has an off
-  switch (`docs/backend/sycl.md`). `VLA_SMOLVLA_NPU_VISION` is a prototype that
-  encodes SmolVLA's last view on the NPU while the GPU does the rest.
-- **π0 and π0.5 kernels on SYCL**: BF16 activations, flash attention on
-  oneDNN's SDPA, fused elementwise nodes, and opt-in W8A8 / W4 GEMMs for π0.5
-  (`VLA_PI05_W8A8`, `VLA_PI05_W4`). On an Arc B390, π0 goes from 368 to 270 ms
-  and π0.5 from 370 to 276 ms, or 165 ms with `--act-dtype bf16`.
-- **Faster π0.5 FoldQuant on Intel GPUs** with `-DVLA_SYCL_TLA_DIR=<sycl-tla>`:
-  INT4 x INT4 DPAS GEMMs for the W4A4 sites, flash attention over the cached
-  prefix K/V with q/k/v + RoPE fused, and the expert's adaRMS folded into the
-  activation nodes. On an Arc B390, W4A4 runs in 92 ms against 263 ms for bf16
-  (2 views, 48 tokens). See `docs/backend/sycl.md`.
-- `vla_encode_images` (C API and Python) runs only the vision tower, so its
-  output can go into `precomputed_img_emb` later or on another device (π0.5).
-  `vla-server --warmup N` runs N dummy predicts before binding (default 1).
-- `scripts/foldquant_fake_export.py` (uncalibrated file for bring-up),
-  `scripts/inspect_gguf_quant.py` (contract check) and `scripts/foldquant_ref.py`
-  (numpy reference).
-- **Asynchronous serving.** `vla-server` is now a ZeroMQ ROUTER with prediction
-  on its own thread, so it keeps receiving while the model runs and a DEALER
-  client can keep requests in flight; REQ clients are unchanged. `--queue latest`
-  (default) keeps one pending request per client and answers a superseded one
-  with `error="superseded"`; `--queue fifo` serves every request in order.
-  Replies report `latency_ms_queue`. The lerobot fork's `lerobot-vla-cpp
-  --mode=async` drives it with a timestep-aligned action queue.
+- **New models: MolmoAct2 and Cosmos3 Policy** with LIBERO checkpoints
+  ([molmoact2](https://hf.co/vrfai/molmoact2-libero-gguf),
+  [cosmos3](https://hf.co/vrfai/cosmos3-policy-libero-gguf)), and **LeRobot ACT**, which takes no
+  instruction.
+- **Policies compiled by ggml-compiler**: a GGUF that carries a `vla` serving manifest loads as the
+  `compiled` arch and serves through `vla-server`, `vla-cli`, `vla-bench` and `libvla` on every
+  backend, with no model-specific code. See `docs/COMPILED.md`.
+- **Real-Time Chunking** for SmolVLA, π0, π0.5, GR00T N1.5 / N1.6 / N1.7, VLA-JEPA, MolmoAct2 and
+  Evo-1: a request can carry the previous chunk's unexecuted actions (`vla_predict_rtc`,
+  `PredictRequest.rtc`). A model that never receives one computes exactly what it did before. See
+  `docs/ASYNC.md`.
+- **Asynchronous serving**: `vla-server` keeps receiving while the model runs; `--queue latest`
+  (default) or `--queue fifo`. REQ clients work as before.
+- **ROCm/HIP backend** (`-DGGML_HIP=ON`) for AMD GPUs: every architecture except BitVLA. See
+  `docs/backend/rocm.md`.
+- **Hexagon NPU on Qualcomm Linux boards** (Dragonwing IQ-10, Arduino VENTUNO Q), cross-built with
+  `scripts/build_linux_hexagon.sh`, and Q8_0 / Q4_0 files for the NPU from `scripts/quantize_gguf.py`.
+  See `docs/backend/hexagon.md`.
+- **FoldQuant W8A8 / W4A4** checkpoints for GR00T N1.5 / N1.6 / N1.7 and π0.5: integer GEMMs on CUDA
+  and SYCL, OpenVINO ops on its CPU and GPU plugins, float weights elsewhere.
+  `scripts/convert_quantized_model_to_gguf.py` converts FoldQuantVLA checkpoints. See
+  `docs/QUANTIZATION.md`.
+- **Every OpenVINO architecture on the Intel NPU** (SmolVLA 1,679 → 165 ms on a Core Ultra X7 358H).
+- `vla_encode_images` runs only the vision tower; `vla-server --warmup N`; `vla-bench --gap-ms`.
+- Benchmark reports for 19 devices, now with power, temperature and clocks, and a RoboCasa
+  simulation benchmark (`eval/sim/robocasa`).
+- Prebuilt binaries for ROCm, SYCL, OpenVINO, Hexagon Linux boards and Windows on Snapdragon X (NPU
+  or Adreno GPU). See `docs/PREBUILT.md`.
 
 ### Changed
 
-- **llama.cpp `v1.0.0`** (was `b11223`). On the Arduino VENTUNO Q's Hexagon NPU
-  (v75, 4 threads) SmolVLA goes from 919 to 724 ms, ACT from 254 to 226 ms,
-  Octo-Small from 169 to 142 ms, TurboVLA from 542 to 225 ms and Evo-1 from 4.56
-  to 3.31 s, each within 2.9e-3 of the CPU build. The NPU now computes GELU as
-  the tanh form, so `vla::gelu()` and its fallback rule are gone; it runs
-  `GELU_ERF`, ACT's `POOL_2D` and TurboVLA's softmax and flash attention, which
-  went to the CPU before; and its op fusion is exact, so vla.cpp leaves it on.
-  The OpenVINO patch drops six fixes upstream now has (both GELU modes, the Intel
-  OpenCL platform, the RESHAPE `op_case` guard, the IMROPE bound and the 2D im2col
-  fold, with its `GGML_OPENVINO_FUSE_CONV2D` switch). ggml now lists every
-  OpenVINO device, so `backend_init` opens the one `GGML_OPENVINO_DEVICE` selects,
-  and a device OpenVINO does not list stops the process with the list instead of
-  falling back to the CPU plugin. ggml-cuda's `rms_norm` now sums float4s on
-  aligned rows, so the fused CUDA RMSNorm kernels follow it and stay
-  bit-identical to ggml. Hexagon builds need toolchain image v0.8 (Hexagon tools
-  21, SDK 6.7 on Windows).
-- **Faster OpenVINO dispatch.** The naive path checks a graph fingerprint before
-  its compile cache, π0.5 opts out of the accuracy hint, and π0.5 pads its prompt
-  to 16-token buckets, so a LIBERO run no longer compiles one model per prompt
-  length until the GPU runs out of memory. Every arch on the Arc B390's GPU
-  plugin got 1.3-2.6x faster; π0.5 went from 586 to 225 ms.
-- **Faster CUDA inference with the same output.** At the default precision,
-  every arch except ACT runs fused CUDA nodes, BF16 GEMMs on the fastest
-  cuBLASLt algorithm that matches ggml's call (`gemm_exact`) and fused
-  attention (`attn_exact`). The actions are bit-identical to the plain ggml
-  graph, so success rates at the defaults carry over. BitVLA's ternary GEMM
-  moves to tensor cores. On a Jetson AGX Orin, mean latency drops 23-40% for
-  every arch except Octo-Small, which is host-bound (BitVLA 134 -> 80 ms,
-  GR00T N1.7 134 -> 94 ms, π0 350 -> 269 ms), for 0-207 MiB more device memory.
-  `VLA_FUSED_OPS=0` runs the old path; `tests/test_fused_cuda_ops.cpp` checks
-  each node against the ggml chain it replaces. See
-  `docs/backend/cuda-exact.md`.
-- **Faster FoldQuant checkpoints on CUDA, same output.** The fused path also
-  covers π0.5 and the GR00T models around their integer sites, and the act
-  node absorbs the gate or norm before it (`glu_act`, `norm_act`). On the Jetson
-  AGX Orin the calibrated LIBERO W4A4 files run 30-35% faster than on
-  `1012c05` (GR00T N1.7 84 -> 56 ms, π0.5 216 -> 143 ms), with the same action
-  bits.
+- **llama.cpp `v1.0.0`** (was `b11223`). Hexagon builds need toolchain image v0.8 (Hexagon SDK 6.7 on
+  Windows). An OpenVINO device that OpenVINO does not list now stops the process instead of falling
+  back to the CPU plugin.
+- **Faster CUDA, same output**: fused CUDA nodes with bit-identical actions; 23-40% lower latency on
+  a Jetson AGX Orin. `VLA_FUSED_OPS=0` restores the old path.
+- **Faster Intel GPUs**: fused graphs and oneDNN flash attention by default on SYCL (SmolVLA 228 →
+  62 ms on an Arc B390), and 1.3-2.6x faster OpenVINO GPU dispatch.
+- `VLA_COMPILED` (default ON) fetches ggml-compiler's runtime at configure time;
+  `-DVLA_COMPILED=OFF` builds without it.
+
+### Known issues
+
+- π0 is wrong on the OpenVINO NPU.
+- Cosmos3 Policy's actions are verified on x86-64 hosts only; Arm hosts (Apple, Jetson, Snapdragon)
+  differ by 0.2-0.4.
 
 ## [0.4.0] - 2026-09-30
 
@@ -380,7 +223,8 @@ expert + dataset stats), CPU or CUDA, no external mmproj and no patch to llama.c
 - llama.cpp is fetched + pinned via CMake `FetchContent` (tag `b9866`); bumping is a
   one-line `GIT_TAG` change. Removed the `patches/` fetch script.
 
-[Unreleased]: https://github.com/VinRobotics/vla.cpp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/VinRobotics/vla.cpp/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/VinRobotics/vla.cpp/releases/tag/v1.0.0
 [0.4.0]: https://github.com/VinRobotics/vla.cpp/releases/tag/v0.4.0
 [0.3.0]: https://github.com/VinRobotics/vla.cpp/releases/tag/v0.3.0
 [0.2.0]: https://github.com/VinRobotics/vla.cpp/releases/tag/v0.2.0
