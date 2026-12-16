@@ -123,6 +123,15 @@ weight summed in int32, which is exact in any order.
   is tied to the pinned llama.cpp: `v1.0.0` sums aligned `rms_norm` rows as
   float4s with a block sized from `ncols/4`, and the fused RMSNorm kernels
   follow it. `test_fused_cuda_ops` is what catches a tag that moves it.
+  The row statistics (the mean, the variance and rsqrt's operand) are written
+  out operation by operation, as ggml-cuda's norm kernels compile under
+  `-use_fast_math`: one FMA for `sum / n + eps`, except on the float4 RMSNorm
+  path with one float4 per thread on Blackwell (sm_100 and up), which rounds
+  `sum / n` first.
+- **The CUDA archives build without LTO.** From CMake 3.25, LTO on a CUDA
+  target generates its code at the device link, which does not get
+  `-use_fast_math` or `-fmad=false`, so the kernels would no longer round as
+  ggml-cuda's do.
 - **GEMMs and attention** are chosen per shape at first use, on random data:
   every candidate runs next to ggml's own call and is kept only if the outputs
   are identical, on two operand sets. Among the identical ones the fastest is
