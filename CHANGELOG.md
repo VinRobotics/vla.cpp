@@ -4,6 +4,25 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Added
+
+- Jetson AGX Thor (sm_110) benchmark report: `docs/benchmark/jetson-agx-thor.md`.
+
+### Fixed
+
+- **CUDA builds configured with CMake 3.25 or newer are bit-exact again**, the
+  v1.0.0 CUDA release tarballs among them (built on Ubuntu 24.04, CMake 3.28).
+  From 3.25, CMake applies the Release LTO to CUDA targets: the fused nodes and
+  the FoldQuant kernels were compiled to LTO IR and generated at their device
+  link, without `-use_fast_math` or `-fmad=false`. Their actions then differed
+  from the plain ggml graph (up to 1e-2 on a Jetson AGX Thor, 3e-3 with the
+  v1.0.0 aarch64 tarball). The CUDA archives now build without LTO.
+- The fused norms round their row statistics explicitly, as ggml-cuda's norm
+  kernels compile (checked in SASS from sm_75 to sm_121): on Blackwell, ggml's
+  float4 RMSNorm rounds `sum / n` before adding eps, which the fused kernels
+  did not, and the FoldQuant act node's LayerNorm variance fused the other
+  product. `fused_cuda_ops` failed on sm_110 for both.
+
 ## [1.0.0] - 2026-12-09
 
 vla.cpp now runs 15 VLA architectures and LeRobot's ACT on CPU, CUDA, ROCm, SYCL, Metal, OpenVINO and

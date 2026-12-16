@@ -765,7 +765,15 @@ endif()
 include(CheckIPOSupported)
 check_ipo_supported(RESULT VLA_IPO_OK OUTPUT VLA_IPO_MSG)
 if(VLA_IPO_OK AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    foreach(tgt IN LISTS VLA_FIRST_PARTY_TARGETS)
+    # Not the CUDA archives. From CMake 3.25, IPO on a CUDA target compiles it to
+    # LTO IR and generates the machine code at its device link (-dlto), which
+    # does not get the archive's -use_fast_math or -fmad=false. The fused nodes
+    # then lose flush-to-zero and fuse other multiply-adds than ggml-cuda's
+    # kernels, and the FoldQuant kernels fuse multiply-adds at all, so neither
+    # rounds like the code it must equal.
+    set(_vla_ipo_targets ${VLA_FIRST_PARTY_TARGETS})
+    list(REMOVE_ITEM _vla_ipo_targets bitvla_cuda_kernels vla_cuda_ops vla_cuda_fused vla_fq_kernels)
+    foreach(tgt IN LISTS _vla_ipo_targets)
         set_property(TARGET ${tgt} PROPERTY INTERPROCEDURAL_OPTIMIZATION ON)
     endforeach()
 else()
