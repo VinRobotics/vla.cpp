@@ -11,6 +11,10 @@ setting. MolmoAct2 and Cosmos3 Policy were added to those devices a few days lat
 at `3f2e3ac` (main after PR #88), whose code differs from `6b82699` only in OpenVINO
 files.
 
+The Jetson AGX Thor ran on 2026-12-15 at `91f7369` (v1.0.0) with the CUDA
+build and fused-norm fix that came with its report: from `main`, a CMake 3.25+
+build such as JetPack 7.1's is not bit-exact on CUDA.
+
 The other rows are from earlier rounds at llama.cpp `b11223`. Most ran at `c93ca0a`
 (PR #32). The Jetson Orin NX ran at `f7e0f7f`, which differs from `c93ca0a` only by
 docs, release tooling and OpenVINO-only scripts. The Qualcomm Dragonwing IQ-10 row
@@ -30,6 +34,7 @@ means the model does not fit or fails there; each report says which and why.
 | [RTX 3090 (CUDA)](rtx-3090.md) | 4.3 | 3.4 | 7.8 | 23.4 | 30.3 | 33.6 | 32.9 | 30.1 | 19.7 | 57.9 | 90.1 | 89.6 | 128.6 | 98.1 | 204.5 | 1641.3 |
 | [RTX 3060 (CUDA)](rtx-3060.md) | 7.0 | 6.9 | 17.4 | 46.5 | 61.1 | 73.4 | 68.6 | 68.7 | 45.0 | 108.3 | 196.0 | 195.9 | - | 190.6 | 444.2 | 4079.3 |
 | [RTX 5070 Laptop (CUDA)](rtx-5070-laptop.md) | 4.4 | 4.9 | 12.0 | 32.3 | 46.0 | 62.4 | 58.4 | 51.5 | 28.6 | 73.1 | 145.2 | 145.1 | - | 129.7 | - | 2497.4 |
+| [Jetson AGX Thor (CUDA)](jetson-agx-thor.md) | 6.3 | 7.5 | 11.1 | 35.6 | 42.8 | 56.5 | 79.3 | 82.2 | 38.7 | 96.4 | 124.5 | 103.4 | 107.6 | 149.3 | 393.0 | 2396.5 |
 | [Radeon RX 9060 XT (ROCm)](rx-9060-xt.md) | 14.1 | 12.9 | 33.9 | 65.8 | 70.2 | 79.2 | 95.0 | 97.3 | N/A | 205.8 | 216.5 | 218.5 | 179.8 | 233.1 | 557.8 | 5225.3 |
 | [Jetson AGX Orin (CUDA)](jetson-agx-orin.md) | 11.5 | 12.1 | 25.8 | 55.8 | 77.3 | 93.7 | 99.0 | 91.9 | 72.2 | 157.2 | 263.2 | 261.8 | 294.9 | 289.9 | 692.8 | 6113.8 |
 | [Jetson Orin NX 16 GB (CUDA)](jetson-orin-nx.md) | 27.4 | n/r | 79.7 | 176.7 | 270.7 | 260.8 | 252.1 | 251.4 | 269.1 | 411.2 | 739.6 | 742.9 | - | 893.2 | n/r | n/r |
@@ -73,6 +78,9 @@ Notes on the table:
   [Q8_0 weights](qualcomm-iq10.md#q8_0-weights).
 - The Quadro T2000 row is the default sm_75 build on a GPU without tensor cores.
   GR00T N1.5 does not fit at the defaults there.
+- The Jetson AGX Thor's OpenVLA-OFT cell is the fastest of its three
+  processes; the other two, and eight more, ran at 131-133 ms. Its report
+  has the details.
 - The RTX 5090 row comes from the PR #32 author and was not re-measured. Its
   numbers are a minimum over 5 alternating rounds, not the protocol the other
   reports use (3 warmups + 20 timed reps, best of 3 processes).

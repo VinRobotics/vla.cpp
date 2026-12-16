@@ -70,7 +70,7 @@ back to CPU` and runs on the CPU. `VLA_DEVICE=<n>` picks the GPU ordinal
 [USAGE.md](../USAGE.md) and [Switches](#switches).
 
 Per-device latency is in [docs/benchmark/](../benchmark): RTX 3060, 3090,
-5070 Laptop and 5090, Jetson Orin Nano, Orin NX and AGX Orin.
+5070 Laptop and 5090, Jetson Orin Nano, Orin NX, AGX Orin and AGX Thor.
 
 ## The bit-exact fast path
 
@@ -88,6 +88,9 @@ measured at the defaults therefore carry over unchanged.
 On a Jetson AGX Orin it cuts mean latency by 23-40% for every arch except
 Octo-Small, which is host-bound, and adds 0 to 207 MiB of device memory
 ([numbers](../benchmark/jetson-agx-orin.md#against-1012c05)).
+On a Jetson AGX Thor it cuts 10-42% for every arch it covers (the 42% is
+OpenVLA-OFT's fastest process; its others gain 29%), and adds at most 262 MiB
+([numbers](../benchmark/jetson-agx-thor.md#against-the-plain-ggml-graph)).
 
 The speed comes from three places:
 

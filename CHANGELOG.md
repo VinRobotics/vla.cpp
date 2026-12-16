@@ -4,6 +4,10 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Added
+
+- Jetson AGX Thor (sm_110) benchmark report: `docs/benchmark/jetson-agx-thor.md`.
+
 ### Fixed
 
 - **CUDA builds configured with CMake 3.25 or newer are bit-exact again**, the
