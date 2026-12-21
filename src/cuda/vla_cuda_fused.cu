@@ -238,6 +238,34 @@ __device__ __forceinline__ void add_sq4(float & acc, const float4 v) {
     acc += v.x*v.x + v.y*v.y + v.z*v.z + v.w*v.w;
 }
 
+// The row statistics of ggml-cuda's norm kernels, rounded as they compile
+// (-use_fast_math, checked in their SASS from sm_75 to sm_121 with nvcc 13.0).
+// Left to the compiler, the same expressions here fuse other multiply-adds on
+// some architectures. ggml divides by the column count as a multiply by the
+// approximate reciprocal, which __fdividef(1, n) gives.
+__device__ __forceinline__ float ggml_rcp(int n) { return __fdividef(1.0f, (float) n); }
+
+// rms_norm_f32's rsqrtf(sum / ncols + eps): one FMA, except on its float4 path
+// with one float4 per thread (ncols/4 <= 1024) on Blackwell (sm_100 and up),
+// which rounds sum / ncols before adding eps.
+__device__ __forceinline__ float rms_scale(float sum, int ncols, float eps, bool vec) {
+    const float r = ggml_rcp(ncols);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+    if (vec && ncols/4 <= 1024) return rsqrtf(__fadd_rn(__fmul_rn(sum, r), eps));
+#endif
+    (void) vec;
+    return rsqrtf(__fmaf_rn(sum, r, eps));
+}
+
+// norm_f32's mean and rsqrtf(var + eps) from the row sums of x and x*x:
+// mean = sum * r, var = fma(sumsq, r, -(mean * mean)), on every architecture.
+__device__ __forceinline__ float2 ln_stats(float sum, float sumsq, int ncols, float eps) {
+    const float r    = ggml_rcp(ncols);
+    const float mean = __fmul_rn(sum, r);
+    const float var  = __fmaf_rn(sumsq, r, -__fmul_rn(mean, mean));
+    return make_float2(mean, rsqrtf(__fadd_rn(var, eps)));
+}
+
 // The epilogue of an emulated rms_norm row: MODE 0 is ggml rms_norm_f32<BS,
 // do_multiply> (scale * x * w); MODE 1 is a plain rms_norm followed by ggml's
 // adaRMS ops, n + n*sc then + sh, each rounded as its own kernel would.
@@ -267,8 +295,7 @@ __global__ void k_rms_mul_warp(const float * __restrict__ x, const float * __res
             acc += xi * xi;
         });
     }
-    const float mean = tmp / ncols;
-    const float scale = rsqrtf(mean + eps);
+    const float scale = rms_scale(tmp, ncols, eps, VEC);
     for (int col = lane; col < ncols; col += WARP)
         st_out(dst, col, rms_epilogue<MODE>(scale, x[col], w, p2, col));
 }
@@ -316,8 +343,7 @@ __global__ void k_qk_norm_rope(const float * __restrict__ x, const float * __res
             acc += xi * xi;
         });
     }
-    const float mean = tmp / hd;
-    const float scale = rsqrtf(mean + eps);
+    const float scale = rms_scale(tmp, hd, eps, VEC);
     const int sect_dims = s0+s1+s2+s3;
     T * o = dst+(int64_t) hd*(t+(int64_t) ntok*h);
     for (int j = lane; j < half; j += WARP) {
@@ -375,8 +401,7 @@ __global__ void k_rms_mul_reg(const float * __restrict__ x, const float * __rest
         p[vw] = tmp;
     }
     const float sum = BS > WARP ? warp_sum(warp_sums_t<NW>(p, lane, 0.0f)) : warp_sum(p[0]);
-    const float mean = sum / ncols;
-    const float scale = rsqrtf(mean + eps);
+    const float scale = rms_scale(sum, ncols, eps, false);
 #pragma unroll
     for (int j = 0; j < NPL; ++j) {
         const int col = j*WARP+lane;
@@ -410,8 +435,7 @@ __global__ void k_rms_mul_reg4(const float * __restrict__ x, const float * __res
         p[j] = tmp;
     }
     const float sum = NW > 1 ? warp_sum(warp_sums_t<NW>(p, lane, 0.0f)) : warp_sum(p[0]);
-    const float mean = sum / ncols;
-    const float scale = rsqrtf(mean + eps);
+    const float scale = rms_scale(sum, ncols, eps, true);
 #pragma unroll
     for (int j = 0; j < NW; ++j) {
         const int i = j*WARP+lane, col = 4*i;
@@ -697,14 +721,11 @@ __global__ void __launch_bounds__(NW * 32) k_norm_act(const float * __restrict__
     __syncthreads();
     if (warp == 0) {
         if (RMS) {
-            const float sum  = warp_sum(part[lane].x);
-            const float mean = sum / K;
-            if (lane == 0) stat = make_float2(rsqrtf(mean + eps), 0.0f);
+            const float sum = warp_sum(part[lane].x);
+            if (lane == 0) stat = make_float2(rms_scale(sum, K, eps, rbs > 0), 0.0f);
         } else {
             const float2 total = warp_sum2(part[lane]);
-            const float  mean  = total.x / K;
-            const float  var   = total.y / K - mean * mean;
-            if (lane == 0) stat = make_float2(mean, rsqrtf(var + eps));
+            if (lane == 0) stat = ln_stats(total.x, total.y, K, eps);
         }
     }
     __syncthreads();
@@ -888,9 +909,8 @@ __global__ void k_ln_warp(const float * __restrict__ x, const float * __restrict
         total = warp_sum2(mine);
     }
 
-    const float mean = total.x / ncols;
-    const float var = total.y / ncols - mean * mean;
-    const float inv_std = rsqrtf(var + eps);
+    const float2 st = ln_stats(total.x, total.y, ncols, eps);
+    const float mean = st.x, inv_std = st.y;
 
     for (int col = lane; col < ncols; col += WARP) {
         const float n = (x[col] - mean) * inv_std;
@@ -957,9 +977,8 @@ __global__ void k_ln_reg(const float * __restrict__ x, const float * __restrict_
         }
         total = warp_sum2(mine);
     }
-    const float mean = total.x / ncols;
-    const float var = total.y / ncols - mean * mean;
-    const float inv_std = rsqrtf(var + eps);
+    const float2 st = ln_stats(total.x, total.y, ncols, eps);
+    const float mean = st.x, inv_std = st.y;
 #pragma unroll
     for (int j = 0; j < NPL; ++j) {
         const int col = j*WARP+lane;
