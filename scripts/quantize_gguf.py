@@ -40,7 +40,9 @@ from gguf_common import copy_kv, copy_tensor
 
 # Substrings that keep a tensor at its source precision. Embeddings, the output
 # head, norms, conv, position tables and the action expert stay float. The vision
-# tower stays float too by default; add --vision to pack it as well.
+# tower stays float too by default; add --vision to pack it as well. The vae.
+# entries are Cosmos3's 1x1 convolutions: they are stored 2-D, but the engine runs
+# them as conv kernels, which cannot stay packed, so --vision leaves them float too.
 SKIP = (
     "token_embd",
     "tok_embd",
@@ -59,7 +61,10 @@ SKIP = (
     "dit",
     "adaln",
     "ada_",
-    "time"
+    "time",
+    "vae.down.",
+    "vae.mid.",
+    "vae.quant_conv"
 )
 SKIP_VISION = ("vit", "vision", "vis.d.", "vis.s.", "octo.obs.")
 # With --dit, the DiT's weight matrices are packed too; these entries of SKIP

@@ -42,7 +42,8 @@ compute, not BF16.
 `Q8_0` is near-lossless and roughly halves the LM against BF16. `Q4_0` is 4-bit for
 a bigger cut (`--type` also takes `Q4_1`, `Q5_0`, `Q5_1`).
 Embeddings, the output head, norms and the action expert stay float; pass `--vision` to
-pack the vision tower too (smaller, but more accuracy loss).
+pack the vision tower too (smaller, but more accuracy loss). Cosmos3 Policy's
+VAE encoder stays float even then: its layers are convolutions.
 
 Four more flags choose what is packed:
 
