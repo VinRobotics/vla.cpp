@@ -348,11 +348,9 @@ namespace {
 ggml_tensor * siglip_attention(ggml_context * C, const EncCfg & c, const EncBlockW & w, ggml_tensor * n1,
                                int64_t seq) {
     const float scale = 1.0f/std::sqrt((float) c.head_dim);
-#ifdef GGML_USE_HEXAGON
+#if defined(GGML_USE_HEXAGON) || defined(GGML_USE_METAL)
     if (vla::flash_attn_enabled()) {
-        // The NPU's flash attention reads Q and the F16 K/V through strides, so
-        // the heads stay views of the projections: no copy into the head layout,
-        // and K/V are cast while contiguous.
+        // Flash attention reads Q, K and V in place here, so no copies are needed. fa_kv works with F32 K/V on Metal
         const auto heads = [&](ggml_tensor * p) {
             return ggml_permute(C, ggml_reshape_3d(C, p, c.head_dim, c.heads, seq), 0, 2, 1, 3);
         };
@@ -364,9 +362,17 @@ ggml_tensor * siglip_attention(ggml_context * C, const EncCfg & c, const EncBloc
         return ggml_reshape_2d(C, fa, c.hidden, seq);
     }
 #endif
-    ggml_tensor * Q = to_heads(C, linear(C, w.Wq, w.bq, n1), c.head_dim, c.heads, seq);
-    ggml_tensor * K = to_heads(C, linear(C, w.Wk, w.bk, n1), c.head_dim, c.heads, seq);
+    ggml_tensor * q = linear(C, w.Wq, w.bq, n1);
+    ggml_tensor * k = linear(C, w.Wk, w.bk, n1);
     ggml_tensor * v = linear(C, w.Wv, w.bv, n1);
+#ifdef GGML_USE_METAL
+    // Metal's matmul reads Q and K in place. V is transposed, so it needs a copy.
+    ggml_tensor * Q = ggml_permute(C, ggml_reshape_3d(C, q, c.head_dim, c.heads, seq), 0, 2, 1, 3);
+    ggml_tensor * K = ggml_permute(C, ggml_reshape_3d(C, k, c.head_dim, c.heads, seq), 0, 2, 1, 3);
+#else
+    ggml_tensor * Q = to_heads(C, q, c.head_dim, c.heads, seq);
+    ggml_tensor * K = to_heads(C, k, c.head_dim, c.heads, seq);
+#endif
     if (vla::flash_attn_enabled()) {
         // The tower runs 1024 tokens (512/16 grid) over 12 layers, so the
         // explicit path below materialises a 1024x1024 score matrix per head —
