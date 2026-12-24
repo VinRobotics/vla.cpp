@@ -69,6 +69,10 @@ def _probe_vision(sf, keys, cfg_json: dict) -> dict:
     v = probe_siglip(sf, keys, PFX_VIS, vcfg, 12)
     scale = int(cfg_json.get("scale_factor", vcfg.get("scale_factor", 4)))
     grid  = v["image_size"] // v["patch_size"]
+    if scale <= 0 or grid % scale:
+        raise SystemExit(
+            f"scale_factor {scale} must be a positive divisor of the vision grid {grid}"
+        )
     v["vit_pixel_shuffle"] = scale
     v["n_img_tokens"]      = (grid // scale) ** 2
     return v
