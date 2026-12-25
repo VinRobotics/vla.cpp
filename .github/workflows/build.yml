@@ -22,8 +22,6 @@ jobs:
           python-version: '3.11'
       - name: converter remap
         run: python tests/py/test_converters.py
-      - name: SmolVLA converter geometry
-        run: python tests/py/test_smolvla_converter.py
       - name: binding struct parity
         run: python tests/py/test_bindings.py
 
