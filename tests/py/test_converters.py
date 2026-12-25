@@ -406,6 +406,13 @@ def test_quantize_skip_names():
     for n in pack:
         assert Q.eligible(n, (64, 64), "Q8_0", default), n
     assert Q.eligible("vis.d.blk.0.qkv.weight", (64, 64), "Q8_0", Q.SKIP)
+    # Cosmos3's VAE: 1x1 convolutions stored 2-D, float with --vision too
+    for n in ("vae.down.1.res.0.shortcut.weight", "vae.mid.attn.qkv.weight", "vae.mid.attn.proj.weight",
+              "vae.quant_conv.weight"):
+        assert not Q.eligible(n, (64, 64), "Q8_0", default), n
+        assert not Q.eligible(n, (64, 64), "Q8_0", Q.SKIP), n
+    for n in ("vae2llm.weight", "llm2vae.weight"):
+        assert Q.eligible(n, (64, 64), "Q8_0", default), n
 
 
 

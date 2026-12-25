@@ -22,6 +22,9 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
   float4 RMSNorm rounds `sum / n` before adding eps, which the fused kernels
   did not, and the FoldQuant act node's LayerNorm variance fused the other
   product. `fused_cuda_ops` failed on sm_110 for both.
+- **Quantized Cosmos3 Policy files run**: `scripts/quantize_gguf.py` packed the five 1x1 convolutions
+  of its VAE encoder, which the engine runs as conv kernels, so the file loaded and then aborted in
+  the first `predict`. The VAE now stays float. Requantize files made before this change.
 
 ## [1.0.0] - 2026-12-09
 
