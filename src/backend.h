@@ -22,11 +22,11 @@
  *
  * Exactly one accelerator is compiled in, picked by the CMake flag that was
  * used (`GGML_CUDA` / `GGML_HIP` / `GGML_SYCL` / `GGML_METAL` /
- * `GGML_OPENVINO` / `GGML_HEXAGON` / `GGML_OPENCL`). The core drives a single
- * backend through `gallocr` rather than a scheduler. CUDA, HIP, SYCL, Metal and
- * OpenVINO have no per-op CPU fallback: an unsupported op fails prediction.
- * Hexagon and OpenCL are wrapped by @ref fallback_backend_new, which runs the
- * ops they reject on the CPU.
+ * `GGML_OPENVINO` / `GGML_CANN` / `GGML_HEXAGON` / `GGML_OPENCL`). The core
+ * drives a single backend through `gallocr` rather than a scheduler. CUDA, HIP,
+ * SYCL, Metal and OpenVINO have no per-op CPU fallback: an unsupported op fails
+ * prediction. CANN, Hexagon and OpenCL are wrapped by @ref
+ * fallback_backend_new, which runs the ops they reject on the CPU.
  */
 
 #pragma once
@@ -50,13 +50,16 @@
 #ifdef GGML_USE_OPENVINO
 #include "ggml-openvino.h"
 #endif
+#ifdef GGML_USE_CANN
+#include "ggml-cann.h"
+#endif
 #ifdef GGML_USE_HEXAGON
 #include "ggml-hexagon.h"
 #endif
 #ifdef GGML_USE_OPENCL
 #include "ggml-opencl.h"
 #endif
-#if defined(GGML_USE_HEXAGON) || defined(GGML_USE_OPENCL)
+#if defined(GGML_USE_HEXAGON) || defined(GGML_USE_OPENCL) || defined(GGML_USE_CANN)
 #include "backend_fallback.h"
 #endif
 
@@ -108,6 +111,10 @@ struct Backend {
     bool           is_sycl = false;
     /// Same, for a live OpenVINO backend.
     bool           is_openvino = false;
+    /// Same, for a live CANN (Ascend NPU) backend. It runs a subset of the ops
+    /// the archs build, so like Hexagon and OpenCL it is wrapped by
+    /// fallback_backend_new and the ops it rejects run on the CPU.
+    bool           is_cann = false;
 };
 
 /**
@@ -181,7 +188,9 @@ inline ggml_backend_buffer_t alloc_weights(ggml_context * ctx, ggml_backend_t ba
  * 10-step denoise loop then copies its activations back and forth once per
  * layer per step. Cast before any permute: the NPU's copy kernel converts
  * contiguous tensors only. Everywhere else this returns @p t untouched, so the
- * graph and its numerics are unchanged.
+ * graph and its numerics are unchanged. ggml-cann also takes only F16 K/V, but
+ * casting there measured 3x slower than the CPU fallback (SmolVLA, A3), so it
+ * is left to the fallback.
  */
 inline ggml_tensor * fa_kv([[maybe_unused]] ggml_context * ctx, ggml_tensor * t) {
 #ifdef GGML_USE_HEXAGON
@@ -490,6 +499,24 @@ inline Backend backend_init(const char * tag, int n_threads) {
                         tag, (want && *want) ? want : "CPU");
         } else {
             std::fprintf(stderr, "%s: ggml_backend_openvino_init failed; falling back to CPU\n", tag);
+        }
+    }
+#elif defined(GGML_USE_CANN)
+    {
+        // ggml_backend_cann_init() range-checks the device, so a VLA_DEVICE past
+        // the registered NPUs lands on the CPU instead of aborting. The aclnn
+        // kernels cover a subset of the ops the archs build, and which of those
+        // a graph gets depends on tensor shapes, so the backend goes through the
+        // same CPU fallback wrapper as Hexagon and OpenCL.
+        const int      dev   = backend_device_index();
+        ggml_backend_t accel = ggml_backend_cann_init(dev);
+        if (!accel) {
+            std::fprintf(stderr, "%s: ggml_backend_cann_init failed on device %d; falling back to CPU\n",
+                         tag, dev);
+        } else if ((b.handle = fallback_backend_new(accel, n_threads)) != nullptr) {
+            b.is_cann = true;
+            std::printf("%s: backend = CANN (device %d: %s), rejected ops on CPU (%d threads)\n",
+                        tag, dev, ggml_backend_name(b.handle), n_threads);
         }
     }
 #elif defined(GGML_USE_HEXAGON) || defined(GGML_USE_OPENCL)
