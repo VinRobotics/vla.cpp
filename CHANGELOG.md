@@ -25,6 +25,13 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 - **Quantized Cosmos3 Policy files run**: `scripts/quantize_gguf.py` packed the five 1x1 convolutions
   of its VAE encoder, which the engine runs as conv kernels, so the file loaded and then aborted in
   the first `predict`. The VAE now stays float. Requantize files made before this change.
+- **The LIBERO eval no longer skips an initial state after every solved episode.**
+  `LiberoEnv.step` reset the environment on success, and the runner reset it again,
+  so a task solved every time ran initial states 0, 2, 4, ... and 50 episodes covered
+  only 25 of the 50 states, each twice. Episode k now always starts from state k
+  (modulo 50), whatever happened before it, so two runs can be compared episode by
+  episode. Success rates measured before this can be over a different set of
+  states.
 
 ## [1.0.0] - 2026-12-09
 

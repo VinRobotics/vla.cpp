@@ -309,7 +309,6 @@ class LiberoEnv(gym.Env):
 
     def reset(self, seed=None, **kwargs):
         super().reset(seed=seed)
-        record_video = kwargs.pop("_record_video", True)
         self._finalize_episode_video()
         seed = self.seed if seed is None else seed
         if seed is not None:
@@ -332,8 +331,7 @@ class LiberoEnv(gym.Env):
         else:
             raise ValueError(f"Invalid control mode: {self.control_mode}")
         observation = self._format_raw_obs(raw_obs)
-        if record_video:
-            self._append_video_frame(observation)
+        self._append_video_frame(observation)
         info = {"is_success": False}
         return observation, info
 
@@ -365,7 +363,8 @@ class LiberoEnv(gym.Env):
                 "is_success": bool(is_success),
             }
             self._finalize_episode_video()
-            self.reset(_record_video=False)
+            # No reset() here: the caller resets before the next episode, and a second
+            # reset would skip one of the stored initial states.
         self._step_id += 1
         truncated = (self._step_id >= self._max_episode_steps)
         return observation, reward, terminated, truncated, info
