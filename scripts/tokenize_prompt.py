@@ -86,7 +86,8 @@ def pi05_prompt(text: str, state: str, stats: str) -> str:
     s = np.asarray([float(x) for x in state.replace(",", " ").split()], dtype=np.float32)
     if s.size < q01.size:
         raise ValueError(f"--state has {s.size} values, the stats describe {q01.size}")
-    normed = 2.0 * (s[:q01.size] - q01) / (q99 - q01) - 1.0
+    span = np.where(q99 == q01, np.float32(1e-8), q99 - q01)  # constant dimension, as LeRobot's normalizer
+    normed = 2.0 * (s[:q01.size] - q01) / span - 1.0
     disc = np.digitize(normed, bins=np.linspace(-1.0, 1.0, 256 + 1)[:-1]) - 1
     cleaned = text.strip().replace("_", " ").replace("\n", " ")
     return f"Task: {cleaned}, State: {' '.join(map(str, disc.tolist()))};\nAction: "
