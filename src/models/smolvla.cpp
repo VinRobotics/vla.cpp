@@ -729,13 +729,27 @@ ggml_tensor * mm_w(ggml_context * ctx, ggml_tensor * w, ggml_tensor * x) {
 ggml_tensor * attn_mlp(ggml_context * ctx, const LayerW & w, ggml_tensor * x_in,
                        ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask,
                        const Config & cfg, int64_t seq) {
+    const float scale = 1.f/std::sqrt(static_cast<float>(cfg.head_dim));
+#ifdef GGML_USE_CANN
+    // ggml-cann's FLASH_ATTN_EXT takes only F16 K/V, so with these F32 K/V it
+    // would send every VLM and expert attention to the CPU, once per layer per
+    // denoise step. Explicit attention runs on the NPU at F32, the way pi0.5's
+    // expert does there; mask is the F32 one (see build_graph).
+    ggml_tensor * Q  = ggml_cont(ctx, ggml_permute(ctx, q, 0, 2, 1, 3));
+    ggml_tensor * K  = ggml_cont(ctx, ggml_permute(ctx, k, 0, 2, 1, 3));
+    ggml_tensor * Vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));
+    ggml_tensor * kq = ggml_mul_mat(ctx, K, Q);
+    ggml_prec_set_acc(kq, GGML_PREC_F32);
+    ggml_tensor * kqv = ggml_mul_mat(ctx, Vt, ggml_soft_max_ext(ctx, kq, mask, scale, 0.f));
+    ggml_tensor * att = ggml_cont(ctx, ggml_permute(ctx, kqv, 0, 2, 1, 3));
+#else
     ggml_tensor * Q = ggml_permute(ctx, q, 0, 2, 1, 3);
     ggml_tensor * K = ggml_permute(ctx, vla::fa_kv(ctx, k), 0, 2, 1, 3);
     ggml_tensor * V = ggml_permute(ctx, vla::fa_kv(ctx, v), 0, 2, 1, 3);
-    const float scale = 1.f/std::sqrt(static_cast<float>(cfg.head_dim));
-    ggml_tensor * fa = ggml_flash_attn_ext(ctx, Q, K, V, mask, scale, 0.f, 0.f);
-    ggml_prec_set_acc(fa, GGML_PREC_F32);
-    ggml_tensor * h1 = ggml_add(ctx, x_in, mm_w(ctx, w.Wo, ggml_reshape_2d(ctx, fa, cfg.q_full_dim, seq)));
+    ggml_tensor * att = ggml_flash_attn_ext(ctx, Q, K, V, mask, scale, 0.f, 0.f);
+    ggml_prec_set_acc(att, GGML_PREC_F32);
+#endif
+    ggml_tensor * h1 = ggml_add(ctx, x_in, mm_w(ctx, w.Wo, ggml_reshape_2d(ctx, att, cfg.q_full_dim, seq)));
 
     ggml_tensor * x_norm_mlp = rms_norm(ctx, h1, w.Wln_post, cfg.rms_eps);
 #ifdef GGML_USE_HEXAGON
@@ -1591,9 +1605,16 @@ void build_graph(SmolVLAModelArch * m, ggml_context * ctx, SmolVLAModelArch::Mai
     ggml_tensor * state_emb       = ggml_reshape_2d(ctx, linear(ctx, m->Wstate, m->bstate, io.state), cfg.hidden, 1);
     ggml_tensor * prefix_embs     = ggml_concat(ctx, ggml_concat(ctx, img_emb_scaled, lang_emb_scaled, 1), state_emb, 1);
 
+#ifdef GGML_USE_CANN
+    // attn_mlp's explicit attention takes the F32 masks as they are.
+    ggml_tensor * mask_prefill_f16 = io.mask_prefill;
+    ggml_tensor * mask_full_f16    = io.mask_full;
+    ggml_tensor * mask_pfx_only_f16= io.mask_pfx_only;
+#else
     ggml_tensor * mask_prefill_f16 = ggml_cast(ctx, io.mask_prefill,  GGML_TYPE_F16);
     ggml_tensor * mask_full_f16    = ggml_cast(ctx, io.mask_full,     GGML_TYPE_F16);
     ggml_tensor * mask_pfx_only_f16= ggml_cast(ctx, io.mask_pfx_only, GGML_TYPE_F16);
+#endif
     if (m->fused_lm && !kv_leaves) {
         std::vector<KvBuf> kv(cfg.n_layers);
         for (KvBuf & b : kv) {

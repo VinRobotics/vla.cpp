@@ -189,8 +189,8 @@ inline ggml_backend_buffer_t alloc_weights(ggml_context * ctx, ggml_backend_t ba
  * layer per step. Cast before any permute: the NPU's copy kernel converts
  * contiguous tensors only. Everywhere else this returns @p t untouched, so the
  * graph and its numerics are unchanged. ggml-cann also takes only F16 K/V, but
- * casting there measured 3x slower than the CPU fallback (SmolVLA, A3), so it
- * is left to the fallback.
+ * casting there measured 3x slower than the CPU fallback (SmolVLA, A3), so
+ * SmolVLA uses explicit attention on CANN instead (attn_mlp).
  */
 inline ggml_tensor * fa_kv([[maybe_unused]] ggml_context * ctx, ggml_tensor * t) {
 #ifdef GGML_USE_HEXAGON
