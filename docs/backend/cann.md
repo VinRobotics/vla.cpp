@@ -29,8 +29,11 @@ What running `vla.cpp` on Huawei's Ascend NPUs takes through the CANN backend.
 CANN's `FLASH_ATTN_EXT` kernel accepts only F16 K/V. `fa_kv()` therefore does
 *not* cast K/V to F16 for CANN, unlike Hexagon: casting the experts' F32 K/V to
 F16 to satisfy the kernel measured about 3x *slower* than letting the F32 op
-fall back to the CPU. At the default weights, passing `--flash-attn` is
-therefore slower than not passing it; the full screen is in
+fall back to the CPU. Since `19ded60` SmolVLA's `attn_mlp` runs explicit
+attention on the NPU instead (two matmuls, a softmax, the F32 masks), the way
+π0.5's expert already did. `--flash-attn` still only fuses SmolVLA's SigLIP
+tower, whose F32 K/V CANN rejects, so at the default weights it is slower than
+not passing it; the full screen is in
 [benchmark/ascend-a3.md](../benchmark/ascend-a3.md#fastest-configuration)
 (π0.5's fastest row combines it with `--weight-dtype f16`).
 
@@ -42,10 +45,12 @@ architectures at the two views the LIBERO client sends:
 - **π0.5** (2 views, 224): every op accepted. All three graphs (vision tower,
   VLM, action expert) run entirely on the NPU; no graph splits, nothing copied
   through the fallback in steady state.
-- **SmolVLA** (2 views, 512): one of the three graphs splits. The rejected op
-  is the F32 `FLASH_ATTN_EXT` of the vision tower's SigLIP attention
-  (`[64,15,50,1]`): 702 nodes in 351 runs went to the CPU, 257.9 MiB copied in
-  and 78.7 MiB out per prediction. Everything else stays on the NPU.
+- **SmolVLA** (2 views, 512, since `19ded60`): every op accepted — with
+  explicit attention in the VLM and the expert, and the SigLIP tower off the
+  flash path, no op is rejected and `VLA_FALLBACK_STATS` prints nothing.
+  Before `19ded60` the SigLIP tower's opt-in F32 `FLASH_ATTN_EXT`
+  (`[64,15,50,1]`) fell back to the CPU (702 nodes in 351 runs, 257.9 MiB
+  copied in and 78.7 MiB out per prediction).
 
 ## Weights
 
@@ -75,14 +80,24 @@ also runs measurably faster (see the benchmark report).
 --flash-attn 0`. The CANN build's own CPU run is not a reference. Views are
 the ones the LIBERO client sends. The bar is 2.9e-3.
 
-| Model | Views | max\|Δ\| | mean\|Δ\| |
-|---|--:|--:|--:|
-| π0.5 | 2 | 3.2e-4 | 9.9e-6 |
-| SmolVLA | 2 | 7.3e-4 | 2.3e-5 |
+| Model | Views | max\|Δ\| | mean\|Δ\| | Verdict |
+|---|--:|--:|--:|---|
+| π0.5 | 2 | 3.2e-4 | 9.9e-6 | pass (11x margin) |
+| SmolVLA | 2 | 2.0e+0 | 9.6e-3 | **FAIL**, see below |
 
-Both archs pass with 4-9x margin. A repeated NPU run returns the same actions
-bit for bit (the harness fixes the flow-matching noise, so this is the backend,
-not the sampling).
+A repeated NPU run returns the same actions bit for bit on both archs (the
+harness fixes the flow-matching noise, so this is the backend, not the
+sampling).
+
+**SmolVLA fails at `19ded60`.** With explicit attention running on the NPU in
+the VLM and the expert, every one of the 7 real action columns moves against
+the CPU reference (per-column max 0.08 to 2.0; the first step's gripper
+flips from -0.96 to +0.99); padding columns stay zero. The deviation is
+deterministic and reproducible bit for bit. π0.5, whose expert already ran
+this pattern, is unchanged (max delta identical to the previous commit), and
+on the CPU the explicit code matches the flash code to 1.1e-3 — the deviation
+is specific to the new NPU path. **Before `19ded60`**, with all of SmolVLA's
+attention on the CPU fallback, the model passed at max 7.3e-4, mean 2.3e-5.
 
 ## Building
 

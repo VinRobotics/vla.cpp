@@ -18,9 +18,9 @@ fidelity check.
 | Power | Defaults: no fixed power or clock mode is exposed; the die ramps its AI-core clock between 800 and 1800 MHz with load |
 | OS | Ubuntu 22.04.5 LTS, kernel 5.10.0 (aarch64 host kernel) |
 | Driver / toolkit | NPU driver and npu-smi 26.0.rc1, CANN toolkit 9.0.0, gcc 11.4.0, CMake 3.22.1 |
-| Commit | `5874e60` (`cann-ascend-backend`, PR #95) |
+| Commit | `19ded60` (`cann-ascend-backend`, PR #95); the π0.5 rows were measured at `5874e60` — `19ded60` touches only SmolVLA and π0.5's output is re-verified bit-identical |
 | llama.cpp | `v1.0.0` |
-| Date | 2026-12-29 03:16 to 03:32 (UTC) |
+| Date | 2026-12-30 (SmolVLA rows, at `19ded60`); 2026-12-29 03:16 to 03:32 (UTC, π0.5 rows) |
 | Build | `-DCMAKE_BUILD_TYPE=Release -DGGML_CANN=ON -DVLA_BUILD_TESTS=ON` |
 | Runtime flags | defaults; the fastest flags per model are in the second table |
 | Method | 3 warmups + 20 timed reps per process, 3 processes. The process with the lowest mean is reported, and memory is the peak over all three. |
@@ -53,11 +53,15 @@ vision stage separately.
 | Model | Views | Input | min ms | mean ms | p50 ms | p90 ms | vision ms | NPU HBM MiB | Peak RSS MiB |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
 | π0.5 | 2 | 224 | 135.2 | 135.6 | 135.6 | 135.8 | 29.3 | 5171 | 1726 |
-| SmolVLA | 2 | 512 | 330.9 | 342.9 | 344.7 | 350.6 | 19.9 | 985 | 1732 |
+| SmolVLA | 2 | 512 | 140.5 | 140.9 | 140.9 | 141.3 | 21.3 | 985 | 1740 |
 
 π0.5's resident weights are 5.05 GiB (the engine keeps GEMM weights in BF16 in
 HBM, against 10.09 GiB of F32 on the CPU-only build); SmolVLA's weight buffer
 is 985 MiB.
+
+> **Caution**: at `19ded60` SmolVLA fails the fidelity bar (max|Δ| 2.0 against
+> 2.9e-3, [backend/cann.md](../backend/cann.md#fidelity)); its latency rows
+> describe the speed of that failing path. π0.5 passes unchanged.
 
 ### Fastest configuration
 
@@ -80,18 +84,20 @@ to these rows.
 | Model | Fastest flags | min ms | mean ms | p50 ms | p90 ms | vision ms | NPU HBM MiB | Peak RSS MiB | vs defaults |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|
 | π0.5 | `--weight-dtype f16 --flash-attn` | 122.8 | 123.0 | 123.0 | 123.2 | 29.0 | 5171 | 1805 | -9% |
-| SmolVLA | *(defaults)* | 330.9 | 342.9 | 344.7 | 350.6 | 19.9 | 985 | 1732 | - |
+| SmolVLA | *(defaults)* | 140.5 | 140.9 | 140.9 | 141.3 | 21.3 | 985 | 1740 | - |
 
-SmolVLA's `--weight-dtype f16` won its screen (352.6 against 378.1 ms) but the
-full 3-process re-run came out at 379.0 ms, above the defaults' 342.9, so the
-defaults stand.
+SmolVLA's `--weight-dtype f16` won its screen (132.7 against 142.9 ms) but the
+full 3-process re-run came out at 142.1 ms, above the defaults' 140.9, so the
+defaults stand. Its `--flash-attn` rows sit back near 370 ms: the flag only
+fuses the SigLIP tower, whose F32 `FLASH_ATTN_EXT` CANN rejects, so the tower
+falls back to the CPU (vision ~250 ms).
 
 <details><summary>Screen means (ms) per flag set</summary>
 
 | Model | defaults | `--flash-attn` | `--mm-prec default` | `--flash-attn --mm-prec default` | `--weight-dtype bf16` | `--weight-dtype bf16 --flash-attn` | `--weight-dtype f16` | `--weight-dtype f16 --flash-attn` |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | π0.5 | 142.0 | 143.5 | 155.8 | 143.9 | 143.0 | 135.6 | 125.0 | 122.7 |
-| SmolVLA | 378.1 | 594.3 | 373.4 | 676.2 | 380.8 | 614.8 | 352.6 | 593.3 |
+| SmolVLA | 142.9 | 370.3 | 143.8 | 379.4 | 145.3 | 379.9 | 132.7 | 369.1 |
 
 </details>
 
@@ -114,13 +120,14 @@ same query.
 | Model | mean ms | Power W | p95 W | J / call | Max temp °C | AI-core clock MHz | AI-core util % | Throttle |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | π0.5 | 141.8 | 200.7 | 255.4 | 28.5 | 28 | 1514 | 47 | - |
-| SmolVLA | 448.1 | 173.5 | 180.4 | 77.7 | 26 | 1624 | 8 | - |
+| SmolVLA | 137.8 | 203.0 | 221.1 | 28.0 | 34 | 1695 | 53 | - |
 
-No throttling was observed; the die stayed at 26-28 °C, far below any limit.
+No throttling was observed; the die stayed at 26-34 °C, far below any limit.
 The power round's own process ran slower than the best defaults process (π0.5
-141.8 against 135.6 ms, SmolVLA 448.1 against 342.9 ms); the `npu-smi` sampler
-competes with the run for the driver's attention. The idle power of a die is
-high (158.7 W) because the chip's HBM and interconnect stay up.
+141.8 against 135.6 ms), while SmolVLA's ran faster (137.8 against 140.9 ms,
+one long run that keeps the die's clock up); the `npu-smi` sampler competes
+with the run for the driver's attention. The idle power of a die is high
+(158.7 W) because the chip's HBM and interconnect stay up.
 
 ## Not run
 
