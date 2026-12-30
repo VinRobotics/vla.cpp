@@ -53,6 +53,18 @@ def rotation_block_for(k_in: int, nominal: int) -> int:
     return bs if bs >= 2 else 1
 
 
+# The key each LLM projection has in `<arch>.quant.site_bits` (src/modules/qwen3_lm.cpp).
+LLM_SITE_KEY = {"attn_q": "qkv", "attn_k": "qkv", "attn_v": "qkv", "attn_o": "o",
+                "ffn_gate": "gateup", "ffn_up": "gateup", "ffn_down": "down"}
+
+
+def llm_weight_bits(site: str, module_bits: int, site_bits: str) -> int:
+    """Weight width of the LLM site `<prefix>.<projection>`: its override in
+    site_bits ("o:8,down:8"), else the module width (FqModuleSpec::wbits_for)."""
+    overrides = dict(item.split(":", 1) for item in site_bits.split(",") if ":" in item)
+    return int(overrides.get(LLM_SITE_KEY.get(site.rsplit(".", 1)[-1]), module_bits))
+
+
 def inv_sqrt_block(bs: int) -> np.float32:
     return np.float32(1.0 / np.sqrt(float(bs)))
 

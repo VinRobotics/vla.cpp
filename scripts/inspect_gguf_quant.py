@@ -69,6 +69,8 @@ def main() -> int:
         base = name[: -len(".weight")]
         mod = "llm" if base.startswith("vlm.") else "action"
         wbits = int(quant.get(f"{mod}_weight_bits", 8))
+        if mod == "llm":
+            wbits = fq.llm_weight_bits(base, wbits, str(quant.get("site_bits", "")))
         shape = [int(s) for s in t.shape]          # ggml ne order: [K_pack, N]
         if len(shape) != 2:
             print(f"VIOLATION: {name} is {len(shape)}-D"); problems += 1; continue

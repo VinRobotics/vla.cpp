@@ -79,6 +79,7 @@ def main() -> int:
         "action": int(r.fields[qp + "action_rot_block_size"].contents()),
     }
     fold_before = str(r.fields[qp + "action_fold_order"].contents()) == "before"
+    site_bits = str(r.fields[qp + "site_bits"].contents()) if qp + "site_bits" in r.fields else ""
 
     w = gguf.GGUFWriter(str(args.dst), arch)
     meta = {"GGUF.version", "GGUF.tensor_count", "GGUF.kv_count", "general.architecture"}
@@ -103,7 +104,10 @@ def main() -> int:
             base = t.name[: -len(".weight")]
             codes = np.ascontiguousarray(t.data).view(np.int8)
             n_out, kpack = int(t.shape[1]), int(t.shape[0])   # reader shape is ggml ne order
-            if int(r.fields[qp + f"{mod}_weight_bits"].contents()) == 4:
+            wbits = int(r.fields[qp + f"{mod}_weight_bits"].contents())
+            if mod == "llm":
+                wbits = fq.llm_weight_bits(base, wbits, site_bits)
+            if wbits == 4:
                 codes = fq.unpack_nibbles(codes.reshape(n_out, kpack))
             k_in = codes.shape[1] if codes.ndim == 2 else kpack
             codes = codes.reshape(n_out, k_in).astype(np.float32)
