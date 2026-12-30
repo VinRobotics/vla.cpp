@@ -25,6 +25,11 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 - **Quantized Cosmos3 Policy files run**: `scripts/quantize_gguf.py` packed the five 1x1 convolutions
   of its VAE encoder, which the engine runs as conv kernels, so the file loaded and then aborted in
   the first `predict`. The VAE now stays float. Requantize files made before this change.
+- **The result collectors read vla-server's stats line again**: `eval/collect_libero_results.py` and
+  `eval/collect_simpler_results.py` expected `total=` right after `served=`, so since the request
+  queue added `superseded=` and `queue=` they parsed no server timing: the reports lost the
+  server-side breakdown and `ci/check_thresholds.py` failed every latency gate. They now accept the
+  current line, with or without the `--timing-detail phase` split, and the line of older logs.
 
 ## [1.0.0] - 2026-12-09
 
