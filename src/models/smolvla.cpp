@@ -733,11 +733,24 @@ ggml_tensor * attn_mlp(ggml_context * ctx, const LayerW & w, ggml_tensor * x_in,
 #ifdef GGML_USE_CANN
     // ggml-cann's FLASH_ATTN_EXT takes only F16 K/V, so with these F32 K/V it
     // would send every VLM and expert attention to the CPU, once per layer per
-    // denoise step. Explicit attention runs on the NPU at F32, the way pi0.5's
+    // denoise step. Explicit attention runs on the NPU instead, the way pi0.5's
     // expert does there; mask is the F32 one (see build_graph).
     ggml_tensor * Q  = ggml_cont(ctx, ggml_permute(ctx, q, 0, 2, 1, 3));
     ggml_tensor * K  = ggml_cont(ctx, ggml_permute(ctx, k, 0, 2, 1, 3));
     ggml_tensor * Vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));
+    // K/V heads expanded to one per query head (query head h reads K/V head
+    // h/r, as ggml_mul_mat broadcasts), so the matmuls never broadcast heads.
+    // With the broadcast, SmolVLA's actions moved by up to 2.0 on an A3, which
+    // a wrong head mapping reproduces on the CPU. pi0.5 has one K/V head.
+    if (const int64_t r = Q->ne[2]/K->ne[2]; r > 1) {
+        const auto expand = [&](ggml_tensor * t) {
+            ggml_tensor * t4 = ggml_reshape_4d(ctx, t, t->ne[0], t->ne[1], 1, t->ne[2]);
+            return ggml_reshape_3d(ctx, ggml_repeat_4d(ctx, t4, t->ne[0], t->ne[1], r, t->ne[2]),
+                                   t->ne[0], t->ne[1], t->ne[2]*r);
+        };
+        K  = expand(K);
+        Vt = expand(Vt);
+    }
     ggml_tensor * kq = ggml_mul_mat(ctx, K, Q);
     ggml_prec_set_acc(kq, GGML_PREC_F32);
     ggml_tensor * kqv = ggml_mul_mat(ctx, Vt, ggml_soft_max_ext(ctx, kq, mask, scale, 0.f));
