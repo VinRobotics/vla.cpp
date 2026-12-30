@@ -125,7 +125,10 @@ bool prompt_text(const char * arch, const std::string& text, const std::vector<f
     }
     std::string bins;
     for (size_t i=0; i<q01.size(); ++i) {
-        const float x = 2.0f*(state[i]-q01[i])/(q99[i]-q01[i])-1.0f;
+        // As LeRobot's normalizer: a dimension that is constant in the dataset has no range,
+        // and its constant value is bin 0.
+        const float span = q99[i]-q01[i];
+        const float x = 2.0f*(state[i]-q01[i])/(span != 0.0f ? span : 1e-8f)-1.0f;
         int bin = std::isnan(x) ? 255 : -1;
         for (int b=0; b<256; ++b)
             if (-1.0+b/128.0 <= (double) x)

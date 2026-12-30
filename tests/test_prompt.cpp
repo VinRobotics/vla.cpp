@@ -70,7 +70,7 @@ int main(int argc, char ** argv) {
            "In: What action should the robot take to put both the soup in the basket?\nOut:");
     assert(prompt("pi05", kPi05Text, kState) ==
            "Task: Pick up the black bowl and place it on the plate, "
-           "State: 153 -1 128 255 0 255 253 127;\nAction: ");
+           "State: 153 -1 128 255 0 0 253 127;\nAction: ");
 
     std::string out;
     assert(!prompt_text("pi05", "x", {0.0f}, kQ01, kQ99, out));
@@ -93,7 +93,7 @@ int main(int argc, char ** argv) {
     const std::vector<int32_t> pi05 = {
         2, 7071, 235292, 17350, 908, 573, 2656, 14581, 578, 2040, 665, 611, 573, 8811, 235269,
         3040, 235292, 235248, 235274, 235308, 235304, 728, 235274, 235248, 235274, 235284, 235321,
-        235248, 235284, 235308, 235308, 235248, 235276, 235248, 235284, 235308, 235308, 235248,
+        235248, 235284, 235308, 235308, 235248, 235276, 235248, 235276, 235248,
         235284, 235308, 235304, 235248, 235274, 235284, 235324, 235289, 108, 4022, 235292, 235248};
     assert(tokenize(argv[1], "pi05", 200, kPi05Text, kState) == pi05);
 

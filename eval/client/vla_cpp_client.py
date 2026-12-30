@@ -1168,7 +1168,9 @@ class VlaCppClient:
             s = s.numpy()
         s = np.asarray(s, dtype=np.float32).reshape(-1)
         d = self._pi05_state_q01.shape[0]
-        normed = 2.0 * (s[:d] - self._pi05_state_q01) / (self._pi05_state_q99 - self._pi05_state_q01) - 1.0
+        span = self._pi05_state_q99 - self._pi05_state_q01
+        span = np.where(span == 0, np.float32(1e-8), span)  # constant dimension, as LeRobot's normalizer
+        normed = 2.0 * (s[:d] - self._pi05_state_q01) / span - 1.0
         bins = np.linspace(-1.0, 1.0, 256 + 1)[:-1]
         disc = np.digitize(normed, bins=bins) - 1
 
