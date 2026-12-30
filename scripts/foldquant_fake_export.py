@@ -72,7 +72,8 @@ def main() -> int:
         if name in meta:
             continue
         if f.types and f.types[0] == gguf.GGUFValueType.ARRAY:
-            w.add_array(name, f.contents())
+            # add_array would guess the element type from the values: a UINT8 array comes out INT32
+            w.add_key_value(name, f.contents(), f.types[0], sub_type=f.types[-1])
         else:
             w.add_key_value(name, f.contents(), f.types[0])
 

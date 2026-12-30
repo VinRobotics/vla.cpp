@@ -25,6 +25,10 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 - **Quantized Cosmos3 Policy files run**: `scripts/quantize_gguf.py` packed the five 1x1 convolutions
   of its VAE encoder, which the engine runs as conv kernels, so the file loaded and then aborted in
   the first `predict`. The VAE now stays float. Requantize files made before this change.
+- **The FoldQuant scripts keep array element types**: `scripts/foldquant_fake_export.py` and
+  `scripts/foldquant_dequant.py` rewrote every metadata array with a type guessed from its values,
+  so the tokenizer embedded by `scripts/add_tokenizer_to_gguf.py` (a UINT8 array) came out INT32,
+  which `src/tokenizer.cpp` does not accept.
 
 ## [1.0.0] - 2026-12-09
 
