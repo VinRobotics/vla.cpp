@@ -33,11 +33,16 @@ SKIPPED_RE = re.compile(r"Skipped \(terminated mid-step\):\s*(\d+)/(\d+)")
 INF_RE = re.compile(r"Average inference time per step:\s*([\d.]+)\s*ms")
 NACT_RE = re.compile(r"n_action_steps:\s*(\d+)")
 
+# vla-server's stats line (src/serving/server.cpp). The superseded and queue
+# fields came with the request queue, and --timing-detail phase adds the
+# prefill/denoise split; logs of older sweeps have neither.
 SRV_RE = re.compile(
     r"vla-server:\s*rid=\d+\s+served=\d+\s+"
+    r"(?:superseded=\d+\s+queue=[\d.]+\s*ms\s+)?"
     r"total=([\d.]+)\s*ms\s+"
     r"vision=([\d.]+)\s+"
     r"inf=([\d.]+)\s+"
+    r"(?:\(prefill=[\d.]+ \+ denoise=[\d.]+\)\s+)?"
     r"other=([\d.]+)"
 )
 
@@ -227,7 +232,7 @@ def render_markdown(
         lines.append("Parsed from `_server_logs/<arch>.log` lines:")
         lines.append("")
         lines.append("```")
-        lines.append("vla-server: rid=…  served=…  total=… ms  vision=…  inf=…  other=…")
+        lines.append("vla-server: rid=…  served=…  superseded=…  queue=… ms  total=… ms  vision=…  inf=…  other=…")
         lines.append("```")
         lines.append("")
         lines.append("These are server-side measurements only - they exclude ZMQ transport "
