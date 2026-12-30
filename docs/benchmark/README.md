@@ -15,6 +15,10 @@ The Jetson AGX Thor ran on 2026-12-15 at `91f7369` (v1.0.0) with the CUDA
 build and fused-norm fix that came with its report: from `main`, a CMake 3.25+
 build such as JetPack 7.1's is not bit-exact on CUDA.
 
+The Ascend A3 (910_9382, CANN) row ran on 2026-12-29 at `5874e60` (PR #95),
+llama.cpp `v1.0.0`, on one die of the machine's eight 910_9382 NPUs; only
+π0.5 and SmolVLA were on that machine, so its other cells are `n/r`.
+
 The other rows are from earlier rounds at llama.cpp `b11223`. Most ran at `c93ca0a`
 (PR #32). The Jetson Orin NX ran at `f7e0f7f`, which differs from `c93ca0a` only by
 docs, release tooling and OpenVINO-only scripts. The Qualcomm Dragonwing IQ-10 row
@@ -47,6 +51,7 @@ means the model does not fit or fails there; each report says which and why.
 | [Snapdragon X Hexagon NPU](snapdragon-x-hexagon.md) | 93.8 | 127.6 | 196.6 | 516.8 | 687.8 | 523.6 | 717.6 | 698.7 | N/A | 656.8 | 1122.5 | 1112.0 | - | 1660.5 | - | 14017.6 |
 | [Qualcomm Dragonwing IQ-10 Hexagon NPU](qualcomm-iq10.md) | 81.2 | 147.7 | 184.0 | 490.2 | 662.0 | 524.7 | 731.7 | 739.2 | N/A | 583.5 | 1127.8 | 1103.9 | 1121.4 | 1650.2 | n/r | n/r |
 | [Arduino VENTUNO Q Hexagon NPU](arduino-ventuno-q.md) | 150.1 | 305.2 | 294.3 | - | n/r | n/r | n/r | n/r | N/A | 720.3 | - | n/r | n/r | 3672.8 | - | - |
+| [Ascend A3 910_9382 (CANN)](ascend-a3.md) | n/r | n/r | n/r | n/r | n/r | n/r | n/r | n/r | n/r | 330.9 | n/r | 135.2 | n/r | n/r | n/r | n/r |
 | [Intel AI Boost NPU (OpenVINO)](core-ultra-x7-358h.md) | N/A | 6.9 | 23.4 | 91.5 | 123.1 | 133.8 | 161.3 | 145.5 | N/A | 153.9 | 413.3 | 409.6 | 408.6 | 253.0 | - | 3470.3 |
 | [Intel Core i7-14700F (CPU)](core-i7-14700f.md) | 39.8 | n/r | 195.1 | 825.5 | 1140.6 | 1913.8 | 1627.9 | 1453.4 | N/A | 1689.2 | 6455.7 | 6068.1 | 9869.0 | 4159.6 | n/r | n/r |
 | [Intel Core i9-14900HX (CPU)](core-i9-14900hx.md) | 67.0 | n/r | 314.7 | 1227.2 | 1659.3 | 1935.4 | 1688.9 | 1505.5 | N/A | 1822.6 | 6182.1 | 5735.0 | 9126.4 | 4118.2 | n/r | n/r |
@@ -103,6 +108,11 @@ Notes on the table:
   build at F32, its gripper flips one step early in 1 chunk in 48, as on the GPU
   at F16; the NPU has no F32 mode. The report and
   [`docs/backend/ov.md`](../backend/ov.md) have the numbers.
+- The Ascend A3 row is one die of a 910_9382 machine, picked with
+  `VLA_DEVICE`; the first process on a freshly idle die runs up to 28% slower
+  than the best of its three, so its report gives the best, and the
+  NPU-vs-CPU fidelity for its two models is in
+  [`docs/backend/cann.md`](../backend/cann.md#fidelity).
 - The Snapdragon X Oryon (CPU) row is slower than at `b11223` for every model
   with F16 weights, by 35% to 60%. The same binary's NPU row is 1.5x to 10x
   faster. An x86 CPU shows no such change. The report has the back-to-back A/B.

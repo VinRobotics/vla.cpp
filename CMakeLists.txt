@@ -19,7 +19,7 @@ elseif(UNIX)
 endif()
 
 set(_vla_accel "")
-foreach(_flag GGML_CUDA GGML_HIP GGML_VULKAN GGML_SYCL GGML_METAL GGML_OPENVINO GGML_HEXAGON GGML_OPENCL)
+foreach(_flag GGML_CUDA GGML_HIP GGML_VULKAN GGML_SYCL GGML_METAL GGML_OPENVINO GGML_CANN GGML_HEXAGON GGML_OPENCL)
     if(${_flag})
         list(APPEND _vla_accel ${_flag})
     endif()
@@ -39,7 +39,7 @@ if(_vla_accel_n GREATER 0 AND GGML_BACKEND_DL)
         "GGML_BACKEND_DL=ON is not supported with ${_vla_accel}: the backend is "
         "built as a module and src/backend.h links its init directly.")
 endif()
-foreach(_flag GGML_VULKAN GGML_MUSA GGML_CANN GGML_WEBGPU)
+foreach(_flag GGML_VULKAN GGML_MUSA GGML_WEBGPU)
     if(${_flag})
         message(WARNING "${_flag}=ON reaches vlm-server through llama only; src/backend.h has no ${_flag} path, so the VLA archs run on CPU.")
     endif()
@@ -555,13 +555,15 @@ if(GGML_OPENVINO AND NOT GGML_CUDA AND NOT GGML_SYCL AND NOT GGML_METAL)
     target_compile_definitions(vla_core PRIVATE VLA_FQ_OPENVINO)
 endif()
 
-# Hexagon and OpenCL reject some ops the archs build; the wrapper in
+# CANN, Hexagon and OpenCL reject some ops the archs build; the wrapper in
 # backend_fallback.cpp runs those on the CPU. It reaches into ggml's internal
 # headers for the backend vtable, hence the private include.
-if(GGML_HEXAGON OR GGML_OPENCL)
+if(GGML_CANN OR GGML_HEXAGON OR GGML_OPENCL)
     target_sources(vla_core PRIVATE src/backend_fallback.cpp)
     target_include_directories(vla_core SYSTEM PRIVATE ${llama_SOURCE_DIR}/ggml/src)
-    if(GGML_HEXAGON)
+    if(GGML_CANN)
+        target_compile_definitions(vla_core PUBLIC GGML_USE_CANN)
+    elseif(GGML_HEXAGON)
         target_compile_definitions(vla_core PUBLIC GGML_USE_HEXAGON)
     else()
         target_compile_definitions(vla_core PUBLIC GGML_USE_OPENCL)
