@@ -25,6 +25,10 @@ Notable changes to vla.cpp. Format loosely follows [Keep a Changelog](https://ke
 - **Quantized Cosmos3 Policy files run**: `scripts/quantize_gguf.py` packed the five 1x1 convolutions
   of its VAE encoder, which the engine runs as conv kernels, so the file loaded and then aborted in
   the first `predict`. The VAE now stays float. Requantize files made before this change.
+- **`scripts/foldquant_dequant.py` and `scripts/inspect_gguf_quant.py` read `site_bits`**: for a
+  `-res8` file (`llm_weight_bits = 4` with `site_bits = "o:8,down:8"`) they unpacked the INT8
+  `attn_o` and `ffn_down` sites as nibbles, so the dequantized weights had twice the columns and the
+  inspector reported those sites as `W4` with a doubled K.
 
 ## [1.0.0] - 2026-12-09
 

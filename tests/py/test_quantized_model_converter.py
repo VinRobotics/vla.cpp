@@ -21,6 +21,7 @@ and every route must produce the same GGUF sites. The end-to-end check against r
 
 import json
 import pathlib
+import re
 import sys
 import types
 
@@ -43,7 +44,11 @@ from safetensors.numpy import save_file  # noqa: E402
 from safetensors.torch import save_file as save_pt  # noqa: E402
 
 import convert_quantized_model_to_gguf as cf  # noqa: E402
+import foldquant_dequant  # noqa: E402
+import foldquant_ref as fq  # noqa: E402
+import inspect_gguf_quant  # noqa: E402
 from gguf_quant_writer import QuantizingGGUFWriter, Site  # noqa: E402
+from quantize_gguf import to_f32  # noqa: E402
 
 # A two-layer Qwen3-shaped LLM (K=128, q 128 / kv 64, inner 128) over a two-block DiT
 # (K=128, inner 64, encoder 256, ffn 256): block 0 cross-attention, block 1 self-attention.
@@ -460,6 +465,43 @@ def test_writer_round_trip(tmp_path: pathlib.Path) -> None:
     assert t["blk.0.norm.weight"].tensor_type == gguf.GGMLQuantizationType.F32
     assert np.allclose(t["blk.0.norm.weight"].data, 0.25)
     assert "t.quant.method" in r.fields
+
+
+def test_dequant_and_inspect_read_site_bits(tmp_path: pathlib.Path, monkeypatch, capsys) -> None:
+    """A w4a4-res8 LLM: site_bits keeps o and down at INT8, the other sites are nibble-packed INT4."""
+    shapes = {"attn_q": (128, 128, 4), "attn_o": (128, 128, 8), "ffn_up": (256, 128, 4), "ffn_down": (128, 256, 8)}
+    rng = np.random.default_rng(0)
+    sites, want = {}, {}
+    for name, (n, k, bits) in shapes.items():
+        codes, wscale = fq.weight_quant_per_row(rng.standard_normal((n, k)).astype(np.float32), bits)
+        sites[f"vlm.blk.0.{name}.weight"] = Site(codes=fq.pack_nibbles(codes) if bits == 4 else codes, wscale=wscale,
+                                                 ascale=None, bits=bits)
+        want[f"vlm.blk.0.{name}.weight"] = fq.fwht_rows(codes.astype(np.float32) * wscale[:, None], 64)
+    src, dst = tmp_path / "res8.gguf", tmp_path / "deq.gguf"
+    kv = {"method": ("str", "foldquant"), "llm_weight_bits": ("u32", 4), "llm_rot_block_size": ("u32", 64),
+          "site_bits": ("str", "o:8,down:8"), "action_rot_block_size": ("u32", 64), "action_fold_order": ("str", "before")}
+    w = QuantizingGGUFWriter(src, "t", sites=sites, overrides={}, quant_kv=kv)
+    for name, (n, k, _) in shapes.items():
+        w.add_tensor(f"vlm.blk.0.{name}.weight", np.zeros((n, k), np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+    monkeypatch.setattr(sys, "argv", ["foldquant_dequant.py", "--in", str(src), "--out", str(dst)])
+    assert foldquant_dequant.main() == 0
+    got = {t.name: to_f32(t) for t in gguf.GGUFReader(str(dst)).tensors}
+    for name, ref in want.items():
+        assert got[name].shape == ref.shape, name
+        assert np.allclose(got[name], ref, rtol=2.0 ** -8, atol=0.0), name     # one bf16 rounding
+
+    monkeypatch.setattr(sys, "argv", ["inspect_gguf_quant.py", str(src)])
+    capsys.readouterr()
+    assert inspect_gguf_quant.main() == 0
+    report = capsys.readouterr().out
+    assert re.search(r"site vlm\.blk\.0\.attn_q +W4 K=128 +N=128 ", report)
+    assert re.search(r"site vlm\.blk\.0\.attn_o +W8 K=128 +N=128 ", report)
+    assert re.search(r"site vlm\.blk\.0\.ffn_down +W8 K=256 +N=128 ", report)
 
 
 def test_writer_rejects_shape_mismatch(tmp_path: pathlib.Path) -> None:
