@@ -45,6 +45,7 @@ import numpy as np
 
 import gguf
 from gguf_common import BF16, F32, arg_parser, finish, kv_f32, kv_prefix, kv_u32, open_writer, read_json, require, resolve_out
+from gguf_blocks import validate_pooling_size
 
 try:
     import torch
@@ -273,7 +274,7 @@ def main() -> int:
         raise SystemExit(f"image crop_mode {ip.get('crop_mode')!r} is not supported (resize only)")
     if proc.get("use_single_crop_col_tokens", False):
         raise SystemExit("use_single_crop_col_tokens=true is not supported")
-    pool_h, pool_w = (int(x) for x in ip.get("pooling_size", [2, 2]))
+    pool_h, pool_w = validate_pooling_size(*(int(x) for x in ip.get("pooling_size", [2, 2])))
     size = ip.get("size", {"height": vit["image_default_input_size"][0], "width": vit["image_default_input_size"][1]})
     image_size = int(size["height"])
     if int(size["width"]) != image_size or image_size % int(vit["image_patch_size"]) != 0:
