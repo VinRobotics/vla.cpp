@@ -229,7 +229,8 @@ bool load_config(gguf_reader & g, const Options & opts, Molmoact2ModelArch & m) 
         std::fprintf(stderr, "vla(molmoact2): unsupported norm_mode '%s'\n", m.norm_mode.c_str());
         return false;
     }
-    if (m.image_size % m.patch != 0 || m.vit_hidden != m.vit_heads * m.vit_head_dim ||
+    if (m.pool_h <= 0 || m.pool_w <= 0 || m.image_size % m.patch != 0 ||
+        m.vit_hidden != m.vit_heads * m.vit_head_dim ||
         m.ad_hidden != m.ad_heads * m.ad_head_dim || m.ae_hidden % m.ae_heads != 0 ||
         m.ae_layers != m.lm_layers || m.horizon < 1 || m.action_dim < 1 || m.action_dim > m.max_action_dim ||
         (m.ae_hidden / m.ae_heads) % 2 != 0) {

@@ -24,11 +24,14 @@ SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 
 
 def _stub_deps():
-    np = types.ModuleType("numpy")
-    np.ndarray = type("ndarray", (), {})
-    np.float32 = "f32"
-    np.zeros = np.ones = np.asarray = np.ascontiguousarray = lambda *a, **k: None
-    sys.modules.setdefault("numpy", np)
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        np = types.ModuleType("numpy")
+        np.ndarray = type("ndarray", (), {})
+        np.float32 = "f32"
+        np.zeros = np.ones = np.asarray = np.ascontiguousarray = lambda *a, **k: None
+        sys.modules.setdefault("numpy", np)
 
     torch = types.ModuleType("torch")
     torch.float32, torch.bfloat16, torch.uint16 = "f32", "bf16", "u16"
@@ -97,6 +100,17 @@ def _run(fn, *args, **kwargs):
 _stub_deps()
 sys.path.insert(0, str(SCRIPTS))
 import gguf_blocks as B  # noqa: E402
+
+
+def test_molmoact2_pooling_size_must_be_positive():
+    assert B.validate_pooling_size(2, 2) == (2, 2)
+    for pool_h, pool_w in ((0, 2), (2, 0), (-1, 2), (2, -1)):
+        try:
+            B.validate_pooling_size(pool_h, pool_w)
+        except SystemExit as exc:
+            assert "must be positive" in str(exc)
+        else:
+            raise AssertionError(f"accepted invalid pooling size {pool_h}x{pool_w}")
 
 
 def test_decoder_blocks():

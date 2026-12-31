@@ -334,6 +334,14 @@ def norm_eps(ckpt: Path, default: float = 1e-8) -> float:
         eps = _eps(ckpt / "policy_postprocessor.json")
     return float(eps if eps is not None else default)
 
+
+def validate_pooling_size(pool_h: int, pool_w: int) -> tuple[int, int]:
+    """Reject processor pooling dimensions the MolmoAct2 runtime cannot use."""
+    pool_h, pool_w = int(pool_h), int(pool_w)
+    if pool_h <= 0 or pool_w <= 0:
+        raise SystemExit(f"image pooling dimensions must be positive, got {pool_h}x{pool_w}")
+    return pool_h, pool_w
+
 def load_processor_stats(ckpt: Path, meta_json: str, registry: str, key: str, dim: int):
 
     meta_path = ckpt / meta_json
