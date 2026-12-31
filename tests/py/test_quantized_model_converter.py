@@ -469,5 +469,35 @@ def test_writer_rejects_shape_mismatch(tmp_path: pathlib.Path) -> None:
         w.add_tensor("a.weight", np.zeros((64, 128), np.float32))
 
 
+def test_foldquant_scripts_keep_array_types(tmp_path: pathlib.Path, monkeypatch) -> None:
+    """The fake exporter and the dequantizer copy the metadata: an array keeps its element type.
+    The embedded tokenizer is a UINT8 array, and src/tokenizer.cpp reads it as nothing else."""
+    import foldquant_dequant
+    import foldquant_fake_export
+
+    arrays = {"t.tokenizer.spm_model": (bytes(range(256)), gguf.GGUFValueType.UINT8),
+              "t.state.q01": ([-1.0, 0.5], gguf.GGUFValueType.FLOAT32),
+              "t.cameras": (["top", "wrist"], gguf.GGUFValueType.STRING)}
+    src, fq_out, deq_out = tmp_path / "float.gguf", tmp_path / "fq.gguf", tmp_path / "deq.gguf"
+    w = gguf.GGUFWriter(str(src), "t")
+    for key, (value, _) in arrays.items():
+        w.add_array(key, value)
+    w.add_tensor("vlm.blk.0.attn_o.weight", np.random.default_rng(0).standard_normal((64, 64)).astype(np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+    monkeypatch.setattr(sys, "argv", ["foldquant_fake_export.py", "--in", str(src), "--out", str(fq_out)])
+    assert foldquant_fake_export.main() == 0
+    monkeypatch.setattr(sys, "argv", ["foldquant_dequant.py", "--in", str(fq_out), "--out", str(deq_out)])
+    assert foldquant_dequant.main() == 0
+    for path in (fq_out, deq_out):
+        fields = gguf.GGUFReader(str(path)).fields
+        for key, (value, elem) in arrays.items():
+            assert fields[key].types == [gguf.GGUFValueType.ARRAY, elem], (path.name, key)
+            assert fields[key].contents() == list(value), (path.name, key)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
